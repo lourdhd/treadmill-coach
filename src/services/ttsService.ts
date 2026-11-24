@@ -7,7 +7,7 @@ import type {
 import type { LogCallback } from './ftmsBluetooth';
 import { speakItalian } from './hrController';
 
-const TTS_CACHE_NAME = 'tc-elevenlabs-audio-v1';
+const TTS_CACHE_NAME = 'tc-elevenlabs-audio-v2';
 const TTS_USAGE_KEY = 'tc_tts_usage_v1';
 
 export const DEFAULT_ELEVENLABS_VOICES: ElevenLabsVoiceOption[] = [
@@ -57,7 +57,7 @@ function hashText(str: string): string {
 
 function buildCacheUrl(text: string, settings: TtsSettings): string {
   const norm = normalizeCueText(text);
-  return `https://cache.treadmill-coach.local/tts/${encodeURIComponent(settings.modelId)}/${encodeURIComponent(settings.voiceId)}/${hashText(norm)}`;
+  return `https://cache.treadmill-coach.local/tts/it/${encodeURIComponent(settings.modelId)}/${encodeURIComponent(settings.voiceId)}/${hashText(norm)}`;
 }
 
 export function estimateCreditsForText(
@@ -255,6 +255,18 @@ export async function fetchOrGetCachedElevenLabsAudio(
     settings.voiceId,
   )}?output_format=mp3_22050_32`;
 
+  const payload: Record<string, unknown> = {
+    text: norm,
+    model_id: settings.modelId,
+    voice_settings: {
+      stability: 0.5,
+      similarity_boost: 0.75,
+    },
+  };
+  if (settings.modelId === 'eleven_flash_v2_5') {
+    payload.language_code = 'it';
+  }
+
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: {
@@ -262,18 +274,19 @@ export async function fetchOrGetCachedElevenLabsAudio(
       'Content-Type': 'application/json',
       Accept: 'audio/mpeg',
     },
-    body: JSON.stringify({
-      text: norm,
-      model_id: settings.modelId,
-      voice_settings: {
-        stability: 0.5,
-        similarity_boost: 0.75,
-      },
-    }),
+    body: JSON.stringify(payload),
   });
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
+    if (
+      res.status === 402 ||
+      /paid_plan_required|voice_library|library voices/i.test(errText)
+    ) {
+      throw new Error(
+        'Piano Free ElevenLabs: questa voce della Voice Library richiede un piano a pagamento. Usa una voce predefinita o creane una italiana gratis con Voice Design su ElevenLabs.',
+      );
+    }
     throw new Error(`ElevenLabs HTTP ${res.status}: ${errText.slice(0, 140)}`);
   }
 
@@ -430,12 +443,34 @@ export async function fetchUserElevenLabsVoices(
     voices?: Array<{
       voice_id: string;
       name: string;
+      category?: string;
       labels?: Record<string, string>;
     }>;
   };
-  return (json.voices || []).map((v) => ({
-    voiceId: v.voice_id,
-    name: v.name,
-    labels: v.labels ? Object.values(v.labels).slice(0, 2).join(' · ') : undefined,
-  }));
+
+  const mapped = (json.voices || []).map((v) => {
+    const isCustom = v.category === 'generated' || v.category === 'cloned';
+    const labelVals = v.labels
+      ? [
+          v.labels.accent,
+          v.labels.language,
+          v.labels.gender,
+          ...Object.values(v.labels),
+        ].filter((val, idx, arr): val is string => Boolean(val) && arr.indexOf(val) === idx)
+      : [];
+    const isItalian = labelVals.some((val) => /ital|^it$/i.test(val.trim()));
+    const parts = [
+      ...(isCustom ? ['Tua voce'] : []),
+      ...labelVals.slice(0, 2),
+    ];
+    return {
+      voiceId: v.voice_id,
+      name: v.name,
+      labels: parts.length > 0 ? parts.join(' · ') : undefined,
+      priority: (isCustom ? 2 : 0) + (isItalian ? 1 : 0),
+    };
+  });
+
+  mapped.sort((a, b) => b.priority - a.priority);
+  return mapped.map(({ voiceId, name, labels }) => ({ voiceId, name, labels }));
 }

@@ -1497,6 +1497,31 @@ export function App() {
                 </div>
               </div>
 
+              {ttsSettings.provider === 'browser' && (
+                <>
+                  <div className="row" style={{ marginTop: 12 }}>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      onClick={async () => {
+                        await speakCue(
+                          'Zona 2, 143 153 battiti. Buon allenamento!',
+                          true,
+                          ttsSettings,
+                          addLog,
+                        );
+                        setTtsStatusMsg('Test voce browser riprodotto.');
+                      }}
+                    >
+                      Testa voce browser
+                    </button>
+                  </div>
+                  <div className="alert alert-info" style={{ marginTop: 10 }}>
+                    Su Android Chrome usa la voce neurale italiana nativa di Google: 100% gratis,
+                    zero limiti e zero accento inglese.
+                  </div>
+                </>
+              )}
+
               {ttsSettings.provider === 'elevenlabs' && (
                 <>
                   <div className="field" style={{ marginTop: 10 }}>
@@ -1526,7 +1551,7 @@ export function App() {
                         }
                       >
                         <option value="eleven_flash_v2_5">
-                          Flash v2.5 (0,5 cr/char · ~20k/mese free)
+                          Flash v2.5 (IT forzato · 0,5 cr/char · ~20k/mese free)
                         </option>
                         <option value="eleven_multilingual_v2">
                           Multilingual v2 (1 cr/char · ~10k/mese)
@@ -1586,7 +1611,21 @@ export function App() {
                             );
                             if (voices.length > 0) {
                               setTtsVoices(voices);
-                              setTtsStatusMsg(`Caricate ${voices.length} voci dal tuo account ElevenLabs.`);
+                              const customOrIt = voices.filter(
+                                (v) => v.labels && /Tua voce|ital/i.test(v.labels),
+                              );
+                              if (!voices.some((v) => v.voiceId === ttsSettings.voiceId)) {
+                                setTtsSettings((p) => ({
+                                  ...p,
+                                  voiceId: voices[0].voiceId,
+                                  voiceName: voices[0].name,
+                                }));
+                              }
+                              setTtsStatusMsg(
+                                customOrIt.length > 0
+                                  ? `Caricate ${voices.length} voci (${customOrIt.length} tue/italiane in cima alla lista).`
+                                  : `Caricate ${voices.length} voci dal tuo account ElevenLabs.`,
+                              );
                             } else {
                               setTtsStatusMsg('Nessuna voce trovata nel tuo account.');
                             }
@@ -1600,6 +1639,42 @@ export function App() {
                         Carica mie voci
                       </button>
                     </div>
+                  </div>
+
+                  <div className="field" style={{ marginTop: 8 }}>
+                    <label>Voice ID personalizzato (opzionale)</label>
+                    <input
+                      className="input"
+                      type="text"
+                      placeholder="Incolla Voice ID opzionale..."
+                      value={ttsSettings.voiceId}
+                      onChange={(e) => {
+                        const voiceId = e.target.value.trim();
+                        const found = ttsVoices.find((v) => v.voiceId === voiceId);
+                        setTtsSettings((p) => ({
+                          ...p,
+                          voiceId,
+                          voiceName: found?.name || 'Voce personalizzata',
+                        }));
+                      }}
+                    />
+                  </div>
+
+                  <div className="alert alert-info" style={{ marginTop: 10 }}>
+                    <code>Flash v2.5</code> forza <code>language_code: &quot;it&quot;</code>, ma le
+                    voci predefinite di ElevenLabs sono speaker inglesi multilingue (leggero accento
+                    inglese). Per italiano 100% madrelingua gratis: crea una voce custom con{' '}
+                    <strong>Voice Design</strong> su{' '}
+                    <a
+                      href="https://elevenlabs.io/app/voice-lab"
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ color: 'inherit', fontWeight: 700 }}
+                    >
+                      ElevenLabs Voice Lab
+                    </a>{' '}
+                    (fino a 3 voci gratis nel tuo account) descrivendola come madrelingua italiana,
+                    poi premi <strong>Carica mie voci</strong>.
                   </div>
 
                   <div style={{ marginTop: 12 }}>
@@ -1702,13 +1777,13 @@ export function App() {
                       Svuota cache
                     </button>
                   </div>
-
-                  {ttsStatusMsg && (
-                    <div className="alert alert-info" style={{ marginTop: 10 }}>
-                      {ttsStatusMsg}
-                    </div>
-                  )}
                 </>
+              )}
+
+              {ttsStatusMsg && (
+                <div className="alert alert-info" style={{ marginTop: 10 }}>
+                  {ttsStatusMsg}
+                </div>
               )}
             </section>
 

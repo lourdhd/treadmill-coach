@@ -896,6 +896,14 @@ export function speakItalian(text: string, enabled: boolean): void {
       const utterance = new SpeechSynthesisUtterance(text);
       utterance.lang = 'it-IT';
       utterance.rate = 1.05;
+      const voices = window.speechSynthesis.getVoices();
+      const italianVoices = voices.filter((v) => v.lang?.toLowerCase().startsWith('it'));
+      const bestItVoice =
+        italianVoices.find((v) => /google|natural|neural|online/i.test(v.name)) ||
+        italianVoices[0];
+      if (bestItVoice) {
+        utterance.voice = bestItVoice;
+      }
       window.speechSynthesis.speak(utterance);
     }
   } catch {
