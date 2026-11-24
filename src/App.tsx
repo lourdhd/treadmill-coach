@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Heart,
   ImagePlus,
+  Lock,
+  LogOut,
   Mountain,
   Pause,
   Play,
@@ -1986,6 +1988,29 @@ export function App() {
                   </div>
                 </div>
               )}
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  <Lock size={18} color="#ff5722" /> Accesso Privato &amp; Sessione
+                </h2>
+              </div>
+              <p style={{ fontSize: '0.84rem', color: 'var(--muted)', marginBottom: 12 }}>
+                Sito protetto da password lato server Cloudflare Worker con cookie{' '}
+                <code>HttpOnly</code> firmato valido 30 giorni.
+              </p>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  window.location.assign('/__auth/logout');
+                }}
+              >
+                <LogOut size={14} /> Blocca / Esci (Logout)
+              </button>
+              <div style={{ fontSize: '0.76rem', color: 'var(--muted)', marginTop: 8 }}>
+                Il logout chiude la sessione attiva sul sito Cloudflare online.
+              </div>
             </section>
           </>
         )}
