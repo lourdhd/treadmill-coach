@@ -1,0 +1,1549 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Bluetooth,
+  BluetoothConnected,
+  CheckCircle2,
+  Heart,
+  ImagePlus,
+  Mountain,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Settings,
+  SkipForward,
+  Sparkles,
+  Square,
+  Trash2,
+  TrendingUp,
+  Upload,
+  Volume2,
+  Zap,
+} from 'lucide-react';
+import type {
+  AiSettings,
+  HrSample,
+  LogEntry,
+  SafetySettings,
+  TreadmillTelemetry,
+  WorkoutStep,
+  ZoneKey,
+} from './types/workout';
+import { FtmsTreadmillClient } from './services/ftmsBluetooth';
+import { TreadmillSimulator } from './services/treadmillSimulator';
+import {
+  SAMPLE_WORKOUT_FROM_SCREENSHOT,
+  parseWorkoutScreenshots,
+} from './services/visionParser';
+import {
+  DEFAULT_ZONE_START_SPEEDS,
+  clamp,
+  computeNextHrControlAdjustment,
+  computeSmoothedHrAndTrend,
+  computeTargetSpeedForPaceStep,
+  formatDuration,
+  formatPace,
+  getFeedForwardSpeedForHrStep,
+  inferZoneKey,
+  playTransitionBeep,
+  roundToHalf,
+  roundToOneDecimal,
+  speakItalian,
+} from './services/hrController';
+import { SimulationView } from './components/SimulationView';
+
+type Tab = 'workout' | 'run' | 'simulation' | 'settings';
+
+const DEFAULT_SAFETY: SafetySettings = {
+  minSpeedKmh: 4.5,
+  maxSpeedKmh: 15.0,
+  defaultHrStartSpeedKmh: 10.1,
+  zoneStartSpeeds: { ...DEFAULT_ZONE_START_SPEEDS },
+  adaptiveZoneMemory: true,
+  paceStrategy: 'center',
+  hrCheckIntervalSec: 8,
+  hrSpeedStepKmh: 0.2,
+  coldStartWindowSec: 120,
+  hrTrendBrakeBpmPer10s: 2.5,
+  enableInclineAssist: true,
+  baseInclinePct: 0.0,
+  maxInclinePct: 3.0,
+  coldStartInclineBoostPct: 2.0,
+  voiceFeedback: true,
+};
+
+const DEFAULT_AI: AiSettings = {
+  provider: 'gemini',
+  apiKey: '',
+  model: 'gemini-2.5-flash',
+};
+
+function loadStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? { ...fallback, ...JSON.parse(raw) } : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadSafetySettings(): SafetySettings {
+  try {
+    const raw = localStorage.getItem('tc_safety_settings_v2');
+    if (!raw) return DEFAULT_SAFETY;
+    const parsed = JSON.parse(raw) as Partial<SafetySettings>;
+    return {
+      ...DEFAULT_SAFETY,
+      ...parsed,
+      zoneStartSpeeds: {
+        ...DEFAULT_SAFETY.zoneStartSpeeds,
+        ...(parsed.zoneStartSpeeds || {}),
+      },
+    };
+  } catch {
+    return DEFAULT_SAFETY;
+  }
+}
+
+export function App() {
+  const [tab, setTab] = useState<Tab>('workout');
+  const [steps, setSteps] = useState<WorkoutStep[]>(() => {
+    try {
+      const raw = localStorage.getItem('tc_workout_steps');
+      return raw ? (JSON.parse(raw) as WorkoutStep[]) : SAMPLE_WORKOUT_FROM_SCREENSHOT;
+    } catch {
+      return SAMPLE_WORKOUT_FROM_SCREENSHOT;
+    }
+  });
+
+  const [safety, setSafety] = useState<SafetySettings>(loadSafetySettings);
+  const [aiSettings, setAiSettings] = useState<AiSettings>(() =>
+    loadStored('tc_ai_settings', DEFAULT_AI),
+  );
+
+  // Screenshot upload state
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Telemetry & device state
+  const [telemetry, setTelemetry] = useState<TreadmillTelemetry>({
+    connected: false,
+    deviceName: 'Nessun dispositivo',
+    source: 'none',
+    speedKmh: 0,
+    totalDistanceM: 0,
+    elapsedTimeS: 0,
+    heartRateBpm: 0,
+    inclinationPct: 0,
+    status: 'idle',
+  });
+
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [simTimeScale, setSimTimeScale] = useState<number>(1);
+
+  // Workout execution state
+  const [workoutActive, setWorkoutActive] = useState(false);
+  const [workoutCompleted, setWorkoutCompleted] = useState(false);
+  const [currentStepIdx, setCurrentStepIdx] = useState(0);
+  const [stepStartDistM, setStepStartDistM] = useState(0);
+  const [stepStartTimeS, setStepStartTimeS] = useState(0);
+  const [commandedSpeedKmh, setCommandedSpeedKmh] = useState(0);
+  const [commandedInclinePct, setCommandedInclinePct] = useState(0);
+  const [hrStatusMsg, setHrStatusMsg] = useState<string>('In attesa avvio');
+  const [hrCountdownSec, setHrCountdownSec] = useState<number>(safety.hrCheckIntervalSec);
+  const [hrTrendBpmPer10s, setHrTrendBpmPer10s] = useState<number>(0);
+
+  // Refs for closed-loop PD + adaptive memory
+  const hrSamplesRef = useRef<HrSample[]>([]);
+  const learnedZoneSpeedsRef = useRef<Partial<Record<ZoneKey, number>>>({});
+  const stableZoneTicksRef = useRef<number>(0);
+  const workoutElapsedSecRef = useRef<number>(0);
+  const lastResumeWorkoutSecRef = useRef<number | null>(null);
+
+  const addLog = useCallback(
+    (message: string, level: LogEntry['level'] = 'info') => {
+      const timestamp = new Date().toLocaleTimeString('it-IT', { hour12: false });
+      setLogs((prev) => [
+        { id: `${Date.now()}-${Math.random()}`, timestamp, message, level },
+        ...prev.slice(0, 49),
+      ]);
+    },
+    [],
+  );
+
+  const handleTelemetry = useCallback((partial: Partial<TreadmillTelemetry>) => {
+    setTelemetry((prev) => ({ ...prev, ...partial }));
+  }, []);
+
+  const ftmsRef = useRef<FtmsTreadmillClient | null>(null);
+  const simRef = useRef<TreadmillSimulator | null>(null);
+
+  if (!ftmsRef.current) {
+    ftmsRef.current = new FtmsTreadmillClient(handleTelemetry, addLog);
+  }
+  if (!simRef.current) {
+    simRef.current = new TreadmillSimulator(handleTelemetry, addLog);
+  }
+
+  // Persist settings & steps
+  useEffect(() => {
+    localStorage.setItem('tc_workout_steps', JSON.stringify(steps));
+  }, [steps]);
+
+  useEffect(() => {
+    localStorage.setItem('tc_safety_settings_v2', JSON.stringify(safety));
+  }, [safety]);
+
+  useEffect(() => {
+    localStorage.setItem('tc_ai_settings', JSON.stringify(aiSettings));
+  }, [aiSettings]);
+
+  // Screen Wake Lock while workout is active
+  useEffect(() => {
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    const nav = navigator as unknown as {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+    };
+    if (workoutActive && nav.wakeLock) {
+      nav.wakeLock
+        .request('screen')
+        .then((wl) => {
+          wakeLock = wl;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      wakeLock?.release().catch(() => {});
+    };
+  }, [workoutActive]);
+
+  const sendSpeedCommand = useCallback(
+    async (speed: number) => {
+      const safeSpeed = roundToOneDecimal(clamp(speed, safety.minSpeedKmh, safety.maxSpeedKmh));
+      setCommandedSpeedKmh(safeSpeed);
+      if (telemetry.source === 'ftms') {
+        await ftmsRef.current?.setTargetSpeed(safeSpeed);
+      } else if (telemetry.source === 'simulator') {
+        simRef.current?.setTargetSpeed(safeSpeed);
+      }
+    },
+    [safety.maxSpeedKmh, safety.minSpeedKmh, telemetry.source],
+  );
+
+  const sendInclineCommand = useCallback(
+    async (inclinePct: number) => {
+      const safeIncline = roundToHalf(clamp(inclinePct, safety.baseInclinePct, safety.maxInclinePct));
+      setCommandedInclinePct(safeIncline);
+      if (telemetry.source === 'ftms') {
+        await ftmsRef.current?.setTargetInclination(safeIncline);
+      } else if (telemetry.source === 'simulator') {
+        simRef.current?.setTargetInclination(safeIncline);
+      }
+    },
+    [safety.baseInclinePct, safety.maxInclinePct, telemetry.source],
+  );
+
+  const sendStartCommand = useCallback(async () => {
+    if (telemetry.source === 'ftms') {
+      await ftmsRef.current?.startOrResume();
+    } else if (telemetry.source === 'simulator') {
+      simRef.current?.startOrResume();
+    }
+  }, [telemetry.source]);
+
+  const sendPauseCommand = useCallback(async () => {
+    if (telemetry.source === 'ftms') {
+      await ftmsRef.current?.pause();
+    } else if (telemetry.source === 'simulator') {
+      simRef.current?.pause();
+    }
+  }, [telemetry.source]);
+
+  const sendStopCommand = useCallback(async () => {
+    if (telemetry.source === 'ftms') {
+      await ftmsRef.current?.stop();
+    } else if (telemetry.source === 'simulator') {
+      simRef.current?.stop();
+    }
+  }, [telemetry.source]);
+
+  const latestTelemetryRef = useRef(telemetry);
+  latestTelemetryRef.current = telemetry;
+  const commandedSpeedRef = useRef(commandedSpeedKmh);
+  commandedSpeedRef.current = commandedSpeedKmh;
+  const commandedInclineRef = useRef(commandedInclinePct);
+  commandedInclineRef.current = commandedInclinePct;
+
+  const applyStepTarget = useCallback(
+    async (step: WorkoutStep, elapsedWorkoutSec: number) => {
+      stableZoneTicksRef.current = 0;
+      const stepBaseIncline = roundToHalf(
+        clamp(step.inclinePct ?? safety.baseInclinePct, safety.baseInclinePct, safety.maxInclinePct),
+      );
+
+      if (step.targetType === 'pace') {
+        const targetKmh = computeTargetSpeedForPaceStep(step, safety.paceStrategy, safety);
+        await sendSpeedCommand(targetKmh);
+        await sendInclineCommand(stepBaseIncline);
+        setHrStatusMsg(`Ritmo fisso: ${targetKmh.toFixed(1)} km/h`);
+      } else {
+        const ffSpeed = getFeedForwardSpeedForHrStep(step, safety, learnedZoneSpeedsRef.current);
+        await sendSpeedCommand(ffSpeed);
+
+        const isColdStart = elapsedWorkoutSec <= safety.coldStartWindowSec;
+        const currHr = latestTelemetryRef.current.heartRateBpm;
+        const lowBpm = Math.min(step.targetMin, step.targetMax);
+        let targetIncline = stepBaseIncline;
+        if (safety.enableInclineAssist && (isColdStart || (currHr > 0 && currHr < lowBpm - 6))) {
+          targetIncline = roundToHalf(
+            clamp(
+              stepBaseIncline + safety.coldStartInclineBoostPct,
+              safety.baseInclinePct,
+              safety.maxInclinePct,
+            ),
+          );
+        }
+        await sendInclineCommand(targetIncline);
+
+        setHrCountdownSec(safety.hrCheckIntervalSec);
+        setHrStatusMsg(
+          `Feed-Forward ${ffSpeed.toFixed(1)} km/h · Pendenza ${targetIncline.toFixed(1)}%`,
+        );
+      }
+    },
+    [safety, sendInclineCommand, sendSpeedCommand],
+  );
+
+  const startWorkout = async () => {
+    if (!steps.length || !telemetry.connected) return;
+    setWorkoutCompleted(false);
+    setCurrentStepIdx(0);
+    setStepStartDistM(telemetry.totalDistanceM);
+    setStepStartTimeS(telemetry.elapsedTimeS);
+    workoutElapsedSecRef.current = 0;
+    hrSamplesRef.current =
+      telemetry.heartRateBpm > 0 ? [{ timeSec: 0, bpm: telemetry.heartRateBpm }] : [];
+    learnedZoneSpeedsRef.current = {};
+    stableZoneTicksRef.current = 0;
+    lastResumeWorkoutSecRef.current = null;
+    setHrTrendBpmPer10s(0);
+    setWorkoutActive(true);
+
+    const first = steps[0];
+    await sendStartCommand();
+    await applyStepTarget(first, 0);
+    playTransitionBeep(880, 180);
+    speakItalian(`Allenamento avviato. Fase 1: ${first.label}`, safety.voiceFeedback);
+    addLog(`Allenamento avviato: ${steps.length} blocchi`, 'info');
+  };
+
+  const pauseOrResumeWorkout = async () => {
+    if (telemetry.status === 'running') {
+      await sendPauseCommand();
+      addLog('Allenamento in pausa', 'warn');
+    } else {
+      hrSamplesRef.current = [];
+      lastResumeWorkoutSecRef.current = workoutElapsedSecRef.current;
+      setHrCountdownSec(safety.hrCheckIntervalSec);
+      await sendStartCommand();
+      if (commandedSpeedKmh > 0) {
+        await sendSpeedCommand(commandedSpeedKmh);
+      }
+      await sendInclineCommand(commandedInclinePct);
+      addLog('Allenamento ripreso (protezione post-pausa 45s)', 'info');
+    }
+  };
+
+  const stopWorkout = async () => {
+    setWorkoutActive(false);
+    await sendInclineCommand(safety.baseInclinePct);
+    await sendStopCommand();
+    playTransitionBeep(440, 250);
+    speakItalian('Allenamento terminato.', safety.voiceFeedback);
+    addLog('Allenamento fermato dall’utente', 'warn');
+  };
+
+  const advanceToStep = useCallback(
+    async (nextIdx: number) => {
+      if (nextIdx >= steps.length) {
+        setWorkoutActive(false);
+        setWorkoutCompleted(true);
+        await sendInclineCommand(safety.baseInclinePct);
+        await sendStopCommand();
+        playTransitionBeep(1046, 300);
+        speakItalian('Allenamento completato! Ottimo lavoro.', safety.voiceFeedback);
+        addLog('Tutti i blocchi completati!', 'info');
+        return;
+      }
+
+      const nextStep = steps[nextIdx];
+      setCurrentStepIdx(nextIdx);
+      setStepStartDistM(telemetry.totalDistanceM);
+      setStepStartTimeS(telemetry.elapsedTimeS);
+
+      await applyStepTarget(nextStep, workoutElapsedSecRef.current);
+
+      playTransitionBeep(880, 180);
+      const targetDesc =
+        nextStep.targetType === 'pace'
+          ? `ritmo ${formatPace(nextStep.targetMin)}`
+          : `${nextStep.zoneName || 'zona cardio'} ${nextStep.targetMin} ${nextStep.targetMax} battiti`;
+      speakItalian(`Prossima fase: ${nextStep.label}, ${targetDesc}`, safety.voiceFeedback);
+      addLog(`Passaggio al blocco ${nextIdx + 1}/${steps.length}: ${nextStep.label}`, 'info');
+    },
+    [
+      addLog,
+      applyStepTarget,
+      safety.baseInclinePct,
+      safety.voiceFeedback,
+      sendInclineCommand,
+      sendStopCommand,
+      steps,
+      telemetry.elapsedTimeS,
+      telemetry.totalDistanceM,
+    ],
+  );
+
+  // Collect HR samples whenever telemetry updates during active run
+  useEffect(() => {
+    if (!workoutActive || telemetry.status !== 'running' || telemetry.heartRateBpm <= 0) return;
+    const tSec =
+      telemetry.source === 'simulator'
+        ? telemetry.elapsedTimeS
+        : workoutElapsedSecRef.current;
+    const samples = hrSamplesRef.current;
+    const last = samples[samples.length - 1];
+    if (!last || tSec > last.timeSec) {
+      samples.push({ timeSec: tSec, bpm: telemetry.heartRateBpm });
+      if (samples.length > 40) samples.shift();
+    } else {
+      samples[samples.length - 1] = { timeSec: last.timeSec, bpm: telemetry.heartRateBpm };
+    }
+    const { trendBpmPer10s } = computeSmoothedHrAndTrend(samples);
+    setHrTrendBpmPer10s(trendBpmPer10s);
+  }, [telemetry.elapsedTimeS, telemetry.heartRateBpm, telemetry.source, telemetry.status, workoutActive]);
+
+  // Check block completion on telemetry updates
+  useEffect(() => {
+    if (!workoutActive || telemetry.status !== 'running') return;
+    const step = steps[currentStepIdx];
+    if (!step) return;
+
+    if (step.durationType === 'distance') {
+      const doneKm = (telemetry.totalDistanceM - stepStartDistM) / 1000;
+      if (doneKm >= step.durationValue) {
+        void advanceToStep(currentStepIdx + 1);
+      }
+    } else {
+      const doneS = telemetry.elapsedTimeS - stepStartTimeS;
+      if (doneS >= step.durationValue) {
+        void advanceToStep(currentStepIdx + 1);
+      }
+    }
+  }, [
+    advanceToStep,
+    currentStepIdx,
+    stepStartDistM,
+    stepStartTimeS,
+    steps,
+    telemetry.elapsedTimeS,
+    telemetry.status,
+    telemetry.totalDistanceM,
+    workoutActive,
+  ]);
+
+  // Closed-loop PD + Feed-Forward + Incline-Assist HR Zone controller tick
+  useEffect(() => {
+    if (!workoutActive || telemetry.status !== 'running') return;
+    const step = steps[currentStepIdx];
+
+    const timer = window.setInterval(() => {
+      const timeStep = telemetry.source === 'simulator' ? simTimeScale : 1;
+      workoutElapsedSecRef.current += timeStep;
+
+      const t = latestTelemetryRef.current;
+      if (t.heartRateBpm > 0) {
+        const tSec = t.source === 'simulator' ? t.elapsedTimeS : workoutElapsedSecRef.current;
+        const samples = hrSamplesRef.current;
+        const last = samples[samples.length - 1];
+        if (!last || tSec > last.timeSec) {
+          samples.push({ timeSec: tSec, bpm: t.heartRateBpm });
+          if (samples.length > 40) samples.shift();
+        }
+      }
+
+      if (!step || step.targetType !== 'hr_zone') return;
+
+      setHrCountdownSec((prev) => {
+        const nextVal = prev - timeStep;
+        if (nextVal > 0) return nextVal;
+
+        const currSpeed =
+          commandedSpeedRef.current > 0
+            ? commandedSpeedRef.current
+            : t.speedKmh || safety.defaultHrStartSpeedKmh;
+        const currIncline = commandedInclineRef.current;
+        const stepBaseIncline = roundToHalf(
+          clamp(step.inclinePct ?? safety.baseInclinePct, safety.baseInclinePct, safety.maxInclinePct),
+        );
+        const ffSpeed = getFeedForwardSpeedForHrStep(step, safety, learnedZoneSpeedsRef.current);
+        const { smoothedBpm, trendBpmPer10s: trend } = computeSmoothedHrAndTrend(
+          hrSamplesRef.current.length
+            ? hrSamplesRef.current
+            : [{ timeSec: workoutElapsedSecRef.current, bpm: t.heartRateBpm }],
+        );
+        setHrTrendBpmPer10s(trend);
+
+        const secSinceResume =
+          lastResumeWorkoutSecRef.current !== null
+            ? workoutElapsedSecRef.current - lastResumeWorkoutSecRef.current
+            : undefined;
+
+        const result = computeNextHrControlAdjustment({
+          currentSpeedKmh: currSpeed,
+          currentInclinePct: currIncline,
+          stepBaseInclinePct: stepBaseIncline,
+          zoneFeedForwardSpeedKmh: ffSpeed,
+          smoothedBpm: smoothedBpm || t.heartRateBpm,
+          trendBpmPer10s: trend,
+          minBpm: step.targetMin,
+          maxBpm: step.targetMax,
+          elapsedWorkoutSec: workoutElapsedSecRef.current,
+          secSinceResume,
+          safety,
+        });
+
+        setHrStatusMsg(result.reason);
+        if (result.speedChanged) {
+          void sendSpeedCommand(result.nextSpeedKmh);
+        }
+        if (result.inclineChanged) {
+          void sendInclineCommand(result.nextInclinePct);
+        }
+        if (result.speedChanged || result.inclineChanged) {
+          addLog(`Controllo FC: ${result.reason}`, 'info');
+        }
+
+        if (result.inZoneStable && currIncline <= stepBaseIncline + 0.1) {
+          stableZoneTicksRef.current += 1;
+          const zKey = inferZoneKey(step);
+          if (safety.adaptiveZoneMemory && zKey && stableZoneTicksRef.current >= 2) {
+            learnedZoneSpeedsRef.current[zKey] = result.nextSpeedKmh;
+          }
+        } else {
+          stableZoneTicksRef.current = 0;
+        }
+
+        return safety.hrCheckIntervalSec;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    addLog,
+    currentStepIdx,
+    safety,
+    sendInclineCommand,
+    sendSpeedCommand,
+    simTimeScale,
+    steps,
+    telemetry.source,
+    telemetry.status,
+    workoutActive,
+  ]);
+
+  // Screenshot parsing handler
+  const handleAnalyzeScreenshots = async () => {
+    setParseError(null);
+    setParsing(true);
+    try {
+      const extracted = await parseWorkoutScreenshots(selectedFiles, aiSettings);
+      setSteps(extracted);
+      addLog(`Estratti ${extracted.length} blocchi dagli screenshot`, 'info');
+    } catch (err) {
+      setParseError((err as Error).message);
+    } finally {
+      setParsing(false);
+    }
+  };
+
+  const moveStep = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= steps.length) return;
+    const copy = [...steps];
+    const [removed] = copy.splice(idx, 1);
+    copy.splice(target, 0, removed);
+    setSteps(copy);
+  };
+
+  const updateStep = (id: string, patch: Partial<WorkoutStep>) => {
+    setSteps((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  };
+
+  const addEmptyStep = () => {
+    setSteps((prev) => [
+      ...prev,
+      {
+        id: `manual-${Date.now()}`,
+        phaseType: 'run',
+        label: 'Corsa',
+        durationType: 'distance',
+        durationValue: 0.5,
+        targetType: 'hr_zone',
+        targetMin: 143,
+        targetMax: 153,
+        zoneName: 'Zona 2',
+      },
+    ]);
+  };
+
+  const totalDistanceKm = useMemo(
+    () =>
+      steps
+        .filter((s) => s.durationType === 'distance')
+        .reduce((acc, s) => acc + s.durationValue, 0),
+    [steps],
+  );
+
+  const currentStep = steps[currentStepIdx];
+  const nextStep = steps[currentStepIdx + 1];
+
+  const stepProgress = useMemo(() => {
+    if (!currentStep) return { pct: 0, remainingLabel: '--' };
+    if (currentStep.durationType === 'distance') {
+      const doneKm = Math.max(0, (telemetry.totalDistanceM - stepStartDistM) / 1000);
+      const remKm = Math.max(0, currentStep.durationValue - doneKm);
+      const pct = Math.min(100, (doneKm / Math.max(0.01, currentStep.durationValue)) * 100);
+      return { pct, remainingLabel: `${remKm.toFixed(2)} km` };
+    }
+    const doneS = Math.max(0, telemetry.elapsedTimeS - stepStartTimeS);
+    const remS = Math.max(0, currentStep.durationValue - doneS);
+    const pct = Math.min(100, (doneS / Math.max(1, currentStep.durationValue)) * 100);
+    return { pct, remainingLabel: formatDuration(remS) };
+  }, [currentStep, stepStartDistM, stepStartTimeS, telemetry.elapsedTimeS, telemetry.totalDistanceM]);
+
+  const hrZoneBadgeClass = useMemo(() => {
+    if (!currentStep || currentStep.targetType !== 'hr_zone' || telemetry.heartRateBpm <= 0) {
+      return 'in-zone';
+    }
+    if (telemetry.heartRateBpm < currentStep.targetMin) return 'low';
+    if (telemetry.heartRateBpm > currentStep.targetMax) return 'high';
+    return 'in-zone';
+  }, [currentStep, telemetry.heartRateBpm]);
+
+  const updateZoneSpeed = (zone: ZoneKey, value: number) => {
+    setSafety((p) => ({
+      ...p,
+      zoneStartSpeeds: {
+        ...p.zoneStartSpeeds,
+        [zone]: value,
+      },
+    }));
+  };
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
+          <div>
+            <h1>Treadmill Coach FTMS</h1>
+            <span>
+              {telemetry.connected
+                ? `${telemetry.deviceName} · ${telemetry.status.toUpperCase()}`
+                : 'Adidas T24c · Non connesso'}
+            </span>
+          </div>
+        </div>
+        {tab !== 'run' && (
+          <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
+            <Play size={15} /> Vai a Corsa
+          </button>
+        )}
+      </header>
+
+      <main className="main-content">
+        {/* TAB 1: WORKOUT SETUP & SCREENSHOT PARSER */}
+        {tab === 'workout' && (
+          <>
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  <ImagePlus size={18} color="#ff5722" /> Carica Screenshot Allenamento
+                </h2>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setSteps(SAMPLE_WORKOUT_FROM_SCREENSHOT);
+                    setParseError(null);
+                  }}
+                >
+                  <Sparkles size={14} /> Carica esempio allegato
+                </button>
+              </div>
+
+              <div
+                className="upload-zone"
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files || []);
+                    setSelectedFiles(files);
+                    setParseError(null);
+                  }}
+                />
+                <Upload size={24} color="#ff5722" style={{ marginBottom: 6 }} />
+                <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>
+                  {selectedFiles.length > 0
+                    ? `${selectedFiles.length} screenshot selezionati`
+                    : 'Tocca per caricare 1 o più screenshot'}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: 4 }}>
+                  Supporta allenamenti lunghi su più schermate con deduplicazione automatica
+                </div>
+              </div>
+
+              {selectedFiles.length > 0 && (
+                <div className="row" style={{ marginTop: 12, alignItems: 'center' }}>
+                  <button
+                    className="btn btn-primary"
+                    disabled={parsing}
+                    onClick={handleAnalyzeScreenshots}
+                  >
+                    <Sparkles size={16} />
+                    {parsing ? 'Analisi Vision AI in corso...' : 'Estrai blocchi con Vision AI'}
+                  </button>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setSelectedFiles([])}
+                  >
+                    Pulisci
+                  </button>
+                </div>
+              )}
+
+              {parseError && (
+                <div className="alert alert-warn" style={{ marginTop: 12 }}>
+                  <strong>Attenzione:</strong> {parseError}
+                </div>
+              )}
+
+              {!aiSettings.apiKey && (
+                <div className="alert alert-info" style={{ marginTop: 12 }}>
+                  Per estrarre automaticamente nuovi screenshot inserisci una API Key (Gemini o OpenAI) in{' '}
+                  <strong style={{ cursor: 'pointer', textDecoration: 'underline' }} onClick={() => setTab('settings')}>
+                    Impostazioni
+                  </strong>
+                  . Puoi comunque testare subito con il tuo allenamento precaricato!
+                </div>
+              )}
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  <Activity size={18} color="#ff5722" /> Blocchi Allenamento ({steps.length})
+                </h2>
+                <span style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
+                  Totale distanza: <strong>{totalDistanceKm.toFixed(2)} km</strong>
+                </span>
+              </div>
+
+              <div className="step-list">
+                {steps.map((step, idx) => (
+                  <div
+                    key={step.id}
+                    className={`step-card ${step.targetType === 'hr_zone' ? 'hr' : ''}`}
+                  >
+                    <div className="step-top">
+                      <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+                        <span style={{ color: 'var(--muted)', fontWeight: 700, fontSize: '0.82rem' }}>
+                          #{idx + 1}
+                        </span>
+                        <input
+                          className="input"
+                          style={{ width: 160, padding: '5px 8px', fontWeight: 600 }}
+                          value={step.label}
+                          onChange={(e) => updateStep(step.id, { label: e.target.value })}
+                        />
+                        <span
+                          className={`badge ${
+                            step.targetType === 'pace' ? 'badge-pace' : 'badge-hr'
+                          }`}
+                        >
+                          {step.targetType === 'pace' ? 'Ritmo' : step.zoneName || 'Zona FC'}
+                        </span>
+                      </div>
+
+                      <div className="row" style={{ gap: 4 }}>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => moveStep(idx, -1)}
+                          disabled={idx === 0}
+                          title="Sposta su"
+                        >
+                          <ArrowUp size={13} />
+                        </button>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => moveStep(idx, 1)}
+                          disabled={idx === steps.length - 1}
+                          title="Sposta giù"
+                        >
+                          <ArrowDown size={13} />
+                        </button>
+                        <button
+                          className="btn btn-danger btn-sm"
+                          onClick={() => setSteps((p) => p.filter((s) => s.id !== step.id))}
+                          title="Elimina"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid-2">
+                      <div className="field">
+                        <label>Avanzamento</label>
+                        <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                          <select
+                            className="select"
+                            value={step.durationType}
+                            onChange={(e) =>
+                              updateStep(step.id, {
+                                durationType: e.target.value as 'distance' | 'time',
+                                durationValue: e.target.value === 'distance' ? 0.5 : 300,
+                              })
+                            }
+                          >
+                            <option value="distance">Distanza (km)</option>
+                            <option value="time">Tempo (sec)</option>
+                          </select>
+                          <input
+                            className="input"
+                            type="number"
+                            step={step.durationType === 'distance' ? '0.05' : '10'}
+                            value={step.durationValue}
+                            onChange={(e) =>
+                              updateStep(step.id, { durationValue: Number(e.target.value) })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="field">
+                        <label>Tipo Target</label>
+                        <select
+                          className="select"
+                          value={step.targetType}
+                          onChange={(e) =>
+                            updateStep(step.id, {
+                              targetType: e.target.value as 'pace' | 'hr_zone',
+                              targetMin: e.target.value === 'pace' ? 330 : 143,
+                              targetMax: e.target.value === 'pace' ? 360 : 153,
+                            })
+                          }
+                        >
+                          <option value="pace">Ritmo (sec/km)</option>
+                          <option value="hr_zone">Zona FC (bpm)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid-2">
+                      <div className="field">
+                        <label>
+                          {step.targetType === 'pace'
+                            ? `Min / Veloce (${formatPace(step.targetMin)})`
+                            : 'FC Min (bpm)'}
+                        </label>
+                        <input
+                          className="input"
+                          type="number"
+                          value={step.targetMin}
+                          onChange={(e) =>
+                            updateStep(step.id, { targetMin: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                      <div className="field">
+                        <label>
+                          {step.targetType === 'pace'
+                            ? `Max / Lento (${formatPace(step.targetMax)})`
+                            : 'FC Max (bpm)'}
+                        </label>
+                        <input
+                          className="input"
+                          type="number"
+                          value={step.targetMax}
+                          onChange={(e) =>
+                            updateStep(step.id, { targetMax: Number(e.target.value) })
+                          }
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
+                <button className="btn btn-secondary" onClick={addEmptyStep}>
+                  <Plus size={16} /> Aggiungi blocco
+                </button>
+                <div className="row" style={{ gap: 8 }}>
+                  <button className="btn btn-secondary" onClick={() => setTab('simulation')}>
+                    <TrendingUp size={16} /> Simula
+                  </button>
+                  <button className="btn btn-primary" onClick={() => setTab('run')}>
+                    <Play size={16} /> Prepara &amp; Avvia Corsa
+                  </button>
+                </div>
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* TAB 2: LIVE RUNNER HUD */}
+        {tab === 'run' && (
+          <>
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  {telemetry.connected ? (
+                    <BluetoothConnected size={18} color="#22c55e" />
+                  ) : (
+                    <Bluetooth size={18} color="#ff5722" />
+                  )}
+                  Connessione Tapis Roulant (FTMS)
+                </h2>
+              </div>
+
+              <div className="row" style={{ alignItems: 'center' }}>
+                {!telemetry.connected ? (
+                  <>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() =>
+                        ftmsRef.current?.connectTreadmill().catch((e) => {
+                          addLog((e as Error).message, 'error');
+                        })
+                      }
+                    >
+                      <Bluetooth size={16} /> Connetti Adidas T24c
+                    </button>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setSimTimeScale(1);
+                        simRef.current?.setTimeScale(1);
+                        simRef.current?.connect();
+                      }}
+                    >
+                      <Zap size={16} /> Avvia Simulatore
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    {telemetry.source === 'ftms' && (
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          ftmsRef.current?.connectDirectHeartRateStrap().catch((e) => {
+                            addLog((e as Error).message, 'error');
+                          })
+                        }
+                      >
+                        <Heart size={14} /> Collega Fascia BLE diretta (opz.)
+                      </button>
+                    )}
+                    {telemetry.source === 'simulator' && (
+                      <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+                        <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>Tempo:</span>
+                        {[1, 5, 10].map((s) => (
+                          <button
+                            key={s}
+                            className={`btn btn-sm ${simTimeScale === s ? 'btn-primary' : 'btn-secondary'}`}
+                            onClick={() => {
+                              setSimTimeScale(s);
+                              simRef.current?.setTimeScale(s);
+                            }}
+                          >
+                            {s}x
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <button
+                      className="btn btn-danger btn-sm"
+                      onClick={() => {
+                        setWorkoutActive(false);
+                        if (telemetry.source === 'ftms') ftmsRef.current?.disconnect();
+                        if (telemetry.source === 'simulator') simRef.current?.disconnect();
+                      }}
+                    >
+                      Disconnetti
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {!ftmsRef.current?.isSupported() && (
+                <div className="alert alert-warn" style={{ marginTop: 10 }}>
+                  Web Bluetooth non rilevato su questo browser. Puoi comunque usare il{' '}
+                  <strong>Simulatore</strong> qui, oppure aprire l’app su <strong>Chrome Android (HTTPS)</strong>.
+                </div>
+              )}
+            </section>
+
+            {workoutCompleted && (
+              <div className="card" style={{ borderColor: 'var(--green)' }}>
+                <div className="row" style={{ alignItems: 'center' }}>
+                  <CheckCircle2 size={24} color="#22c55e" />
+                  <div>
+                    <div style={{ fontWeight: 700 }}>Allenamento completato!</div>
+                    <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                      Distanza totale: {(telemetry.totalDistanceM / 1000).toFixed(2)} km · Tempo:{' '}
+                      {formatDuration(telemetry.elapsedTimeS)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Current Step HUD */}
+            {currentStep && (
+              <section className="card">
+                <div className="card-header">
+                  <div>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                      BLOCCO {currentStepIdx + 1} DI {steps.length}
+                    </span>
+                    <h2 className="card-title" style={{ fontSize: '1.15rem', marginTop: 2 }}>
+                      {currentStep.label}
+                    </h2>
+                  </div>
+                  <span
+                    className={`badge ${
+                      currentStep.targetType === 'pace' ? 'badge-pace' : 'badge-hr'
+                    }`}
+                  >
+                    {currentStep.targetType === 'pace'
+                      ? `Ritmo ${formatPace(currentStep.targetMin)}–${formatPace(currentStep.targetMax)}`
+                      : `${currentStep.zoneName || 'Zona FC'} ${currentStep.targetMin}–${currentStep.targetMax} bpm`}
+                  </span>
+                </div>
+
+                <div className="progress-track" style={{ marginBottom: 8 }}>
+                  <div className="progress-fill" style={{ width: `${stepProgress.pct}%` }} />
+                </div>
+                <div
+                  className="row"
+                  style={{
+                    justifyContent: 'space-between',
+                    fontSize: '0.82rem',
+                    color: 'var(--muted)',
+                    marginBottom: 14,
+                  }}
+                >
+                  <span>Rimanente blocco: <strong style={{ color: 'var(--text)' }}>{stepProgress.remainingLabel}</strong></span>
+                  <span>Totale: <strong>{(telemetry.totalDistanceM / 1000).toFixed(2)} km</strong> · {formatDuration(telemetry.elapsedTimeS)}</span>
+                </div>
+
+                <div className="hud-grid-3">
+                  <div className="metric-box">
+                    <span className="metric-label">
+                      <Heart size={14} color="#f43f5e" /> Frequenza Cardiaca
+                    </span>
+                    <span className="metric-value">
+                      {telemetry.heartRateBpm > 0 ? telemetry.heartRateBpm : '--'}
+                      <span style={{ fontSize: '0.85rem', fontWeight: 500, marginLeft: 4 }}>bpm</span>
+                    </span>
+                    <span className="metric-sub">
+                      {workoutActive && telemetry.heartRateBpm > 0
+                        ? `Trend: ${hrTrendBpmPer10s >= 0 ? '↗ +' : '↘ '}${hrTrendBpmPer10s.toFixed(1)} /10s`
+                        : currentStep.targetType === 'hr_zone'
+                          ? `Target ${currentStep.targetMin}–${currentStep.targetMax}`
+                          : 'Monitoraggio attivo'}
+                    </span>
+                  </div>
+
+                  <div className="metric-box">
+                    <span className="metric-label">
+                      <Activity size={14} color="#ff5722" /> Velocità
+                    </span>
+                    <span className="metric-value">
+                      {telemetry.speedKmh.toFixed(1)}
+                      <span style={{ fontSize: '0.85rem', fontWeight: 500, marginLeft: 4 }}>km/h</span>
+                    </span>
+                    <span className="metric-sub">
+                      Target: {commandedSpeedKmh > 0 ? `${commandedSpeedKmh.toFixed(1)} km/h` : '--'}
+                    </span>
+                  </div>
+
+                  <div className="metric-box">
+                    <span className="metric-label">
+                      <Mountain size={14} color="#fb923c" /> Pendenza
+                    </span>
+                    <span className="metric-value">
+                      {telemetry.inclinationPct.toFixed(1)}
+                      <span style={{ fontSize: '0.85rem', fontWeight: 500, marginLeft: 4 }}>%</span>
+                    </span>
+                    <span className="metric-sub">
+                      Target: {commandedInclinePct.toFixed(1)}%
+                    </span>
+                  </div>
+                </div>
+
+                {currentStep.targetType === 'hr_zone' && (
+                  <div className={`hr-status-pill ${hrZoneBadgeClass}`} style={{ marginTop: 12 }}>
+                    <span>{hrStatusMsg}</span>
+                    {workoutActive && <span>Check: {hrCountdownSec}s</span>}
+                  </div>
+                )}
+
+                {/* Manual override + transport controls */}
+                <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={!telemetry.connected}
+                      onClick={() =>
+                        void sendSpeedCommand(
+                          (commandedSpeedKmh || telemetry.speedKmh || 9.5) - 0.2,
+                        )
+                      }
+                    >
+                      -0.2 km/h
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={!telemetry.connected}
+                      onClick={() =>
+                        void sendSpeedCommand(
+                          (commandedSpeedKmh || telemetry.speedKmh || 9.5) + 0.2,
+                        )
+                      }
+                    >
+                      +0.2 km/h
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={!telemetry.connected}
+                      onClick={() => void sendInclineCommand(commandedInclinePct - 0.5)}
+                    >
+                      -0.5%
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={!telemetry.connected}
+                      onClick={() => void sendInclineCommand(commandedInclinePct + 0.5)}
+                    >
+                      +0.5%
+                    </button>
+                  </div>
+
+                  {nextStep && (
+                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)', alignSelf: 'center' }}>
+                      Poi: <strong>{nextStep.label}</strong>
+                    </span>
+                  )}
+                </div>
+
+                <div className="row" style={{ marginTop: 14 }}>
+                  {!workoutActive ? (
+                    <button
+                      className="btn btn-primary btn-lg"
+                      style={{ flex: 1 }}
+                      disabled={!telemetry.connected || steps.length === 0}
+                      onClick={startWorkout}
+                    >
+                      <Play size={18} /> Avvia Allenamento
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        className="btn btn-secondary btn-lg"
+                        style={{ flex: 1 }}
+                        onClick={pauseOrResumeWorkout}
+                      >
+                        {telemetry.status === 'running' ? (
+                          <>
+                            <Pause size={18} /> Pausa
+                          </>
+                        ) : (
+                          <>
+                            <Play size={18} /> Riprendi
+                          </>
+                        )}
+                      </button>
+                      <button
+                        className="btn btn-secondary btn-lg"
+                        onClick={() => void advanceToStep(currentStepIdx + 1)}
+                        title="Salta al blocco successivo"
+                      >
+                        <SkipForward size={18} />
+                      </button>
+                      <button className="btn btn-danger btn-lg" onClick={stopWorkout}>
+                        <Square size={18} /> Stop
+                      </button>
+                    </>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Live Logs */}
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">Log Bluetooth &amp; Motore</h2>
+                <button className="btn btn-secondary btn-sm" onClick={() => setLogs([])}>
+                  Pulisci
+                </button>
+              </div>
+              <div className="log-box">
+                {logs.length === 0 ? (
+                  <span style={{ color: 'var(--muted)' }}>Nessun evento registrato.</span>
+                ) : (
+                  logs.map((l) => (
+                    <div
+                      key={l.id}
+                      style={{
+                        color:
+                          l.level === 'error'
+                            ? '#fca5a5'
+                            : l.level === 'warn'
+                              ? '#fde047'
+                              : l.level === 'ble'
+                                ? '#93c5fd'
+                                : '#d1d5db',
+                      }}
+                    >
+                      [{l.timestamp}] {l.message}
+                    </div>
+                  ))
+                )}
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* TAB 3: CALIBRATED SIMULATION */}
+        {tab === 'simulation' && <SimulationView steps={steps} safety={safety} />}
+
+        {/* TAB 4: SETTINGS & SAFETY */}
+        {tab === 'settings' && (
+          <>
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  <Sparkles size={18} color="#ff5722" /> Vision AI (Lettura Screenshot)
+                </h2>
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label>Provider AI</label>
+                  <select
+                    className="select"
+                    value={aiSettings.provider}
+                    onChange={(e) => {
+                      const provider = e.target.value as 'gemini' | 'openai';
+                      setAiSettings((p) => ({
+                        ...p,
+                        provider,
+                        model: provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini',
+                      }));
+                    }}
+                  >
+                    <option value="gemini">Google Gemini</option>
+                    <option value="openai">OpenAI</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label>Modello</label>
+                  <input
+                    className="input"
+                    value={aiSettings.model}
+                    onChange={(e) => setAiSettings((p) => ({ ...p, model: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="field" style={{ marginTop: 10 }}>
+                <label>API Key (salvata solo localmente nel tuo browser)</label>
+                <input
+                  className="input"
+                  type="password"
+                  placeholder={aiSettings.provider === 'gemini' ? 'AIza...' : 'sk-...'}
+                  value={aiSettings.apiKey}
+                  onChange={(e) => setAiSettings((p) => ({ ...p, apiKey: e.target.value }))}
+                />
+              </div>
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  <AlertTriangle size={18} color="#eab308" /> Sicurezza &amp; Controllo PD Cardio
+                </h2>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setSafety(DEFAULT_SAFETY)}
+                >
+                  <RotateCcw size={13} /> Default calibrati
+                </button>
+              </div>
+
+              <div className="grid-3">
+                <div className="field">
+                  <label>Velocità Min (km/h)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.5"
+                    value={safety.minSpeedKmh}
+                    onChange={(e) =>
+                      setSafety((p) => ({ ...p, minSpeedKmh: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Velocità Max (km/h)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.5"
+                    value={safety.maxSpeedKmh}
+                    onChange={(e) =>
+                      setSafety((p) => ({ ...p, maxSpeedKmh: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Strategia Ritmo</label>
+                  <select
+                    className="select"
+                    value={safety.paceStrategy}
+                    onChange={(e) =>
+                      setSafety((p) => ({
+                        ...p,
+                        paceStrategy: e.target.value as SafetySettings['paceStrategy'],
+                      }))
+                    }
+                  >
+                    <option value="center">Centro range</option>
+                    <option value="slow">Limite lento</option>
+                    <option value="fast">Limite veloce</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid-2" style={{ marginTop: 12 }}>
+                <div className="field">
+                  <label>Intervallo Check FC (sec)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min="4"
+                    max="60"
+                    value={safety.hrCheckIntervalSec}
+                    onChange={(e) =>
+                      setSafety((p) => ({ ...p, hrCheckIntervalSec: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Step Base Velocità (km/h)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.1"
+                    min="0.1"
+                    max="1.0"
+                    value={safety.hrSpeedStepKmh}
+                    onChange={(e) =>
+                      setSafety((p) => ({ ...p, hrSpeedStepKmh: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Freno Trend FC (bpm / 10s)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="0.5"
+                    min="1.0"
+                    max="8.0"
+                    value={safety.hrTrendBrakeBpmPer10s}
+                    onChange={(e) =>
+                      setSafety((p) => ({ ...p, hrTrendBrakeBpmPer10s: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+                <div className="field">
+                  <label>Finestra Avvio a Freddo (sec)</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step="15"
+                    min="0"
+                    max="300"
+                    value={safety.coldStartWindowSec}
+                    onChange={(e) =>
+                      setSafety((p) => ({ ...p, coldStartWindowSec: Number(e.target.value) }))
+                    }
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginTop: 14 }}>
+                <label style={{ fontSize: '0.78rem', color: 'var(--muted)', fontWeight: 600, display: 'block', marginBottom: 6 }}>
+                  Velocità Feed-Forward per Zona (km/h)
+                </label>
+                <div className="grid-5">
+                  {(['z1', 'z2', 'z3', 'z4', 'z5'] as ZoneKey[]).map((z) => (
+                    <div className="field" key={z}>
+                      <label>{z.toUpperCase()}</label>
+                      <input
+                        className="input"
+                        type="number"
+                        step="0.1"
+                        value={safety.zoneStartSpeeds[z]}
+                        onChange={(e) => updateZoneSpeed(z, Number(e.target.value))}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="row" style={{ marginTop: 12 }}>
+                <button
+                  className={`btn btn-sm ${safety.adaptiveZoneMemory ? 'btn-success' : 'btn-secondary'}`}
+                  onClick={() => setSafety((p) => ({ ...p, adaptiveZoneMemory: !p.adaptiveZoneMemory }))}
+                >
+                  Memoria adattiva zone: {safety.adaptiveZoneMemory ? 'ATTIVA' : 'OFF'}
+                </button>
+                <button
+                  className={`btn btn-sm ${safety.enableInclineAssist ? 'btn-success' : 'btn-secondary'}`}
+                  onClick={() => setSafety((p) => ({ ...p, enableInclineAssist: !p.enableInclineAssist }))}
+                >
+                  <Mountain size={14} /> Assistenza Pendenza: {safety.enableInclineAssist ? 'ATTIVA' : 'OFF'}
+                </button>
+              </div>
+
+              {safety.enableInclineAssist && (
+                <div className="grid-3" style={{ marginTop: 12 }}>
+                  <div className="field">
+                    <label>Pendenza Base (%)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="5"
+                      value={safety.baseInclinePct}
+                      onChange={(e) =>
+                        setSafety((p) => ({ ...p, baseInclinePct: Number(e.target.value) }))
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Pendenza Max (%)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="12"
+                      value={safety.maxInclinePct}
+                      onChange={(e) =>
+                        setSafety((p) => ({ ...p, maxInclinePct: Number(e.target.value) }))
+                      }
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Boost Freddo (%)</label>
+                    <input
+                      className="input"
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="5"
+                      value={safety.coldStartInclineBoostPct}
+                      onChange={(e) =>
+                        setSafety((p) => ({
+                          ...p,
+                          coldStartInclineBoostPct: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="row" style={{ marginTop: 14, alignItems: 'center' }}>
+                <button
+                  className={`btn ${safety.voiceFeedback ? 'btn-success' : 'btn-secondary'}`}
+                  onClick={() => setSafety((p) => ({ ...p, voiceFeedback: !p.voiceFeedback }))}
+                >
+                  <Volume2 size={16} />
+                  Avvisi vocali in italiano: {safety.voiceFeedback ? 'ATTIVI' : 'DISATTIVI'}
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+      </main>
+
+      <nav className="bottom-nav">
+        <div className="bottom-nav-inner">
+          <button
+            className={`nav-btn ${tab === 'workout' ? 'active' : ''}`}
+            onClick={() => setTab('workout')}
+          >
+            <ImagePlus size={20} />
+            Allenamento
+          </button>
+          <button
+            className={`nav-btn ${tab === 'run' ? 'active' : ''}`}
+            onClick={() => setTab('run')}
+          >
+            <Activity size={20} />
+            Corsa Live
+          </button>
+          <button
+            className={`nav-btn ${tab === 'simulation' ? 'active' : ''}`}
+            onClick={() => setTab('simulation')}
+          >
+            <TrendingUp size={20} />
+            Simulazione
+          </button>
+          <button
+            className={`nav-btn ${tab === 'settings' ? 'active' : ''}`}
+            onClick={() => setTab('settings')}
+          >
+            <Settings size={20} />
+            Impostazioni
+          </button>
+        </div>
+      </nav>
+    </div>
+  );
+}
+
+export default App;

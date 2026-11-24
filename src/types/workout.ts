@@ -1,0 +1,126 @@
+export type PhaseType = 'warmup' | 'run' | 'recovery' | 'cooldown' | 'rest';
+
+export type DurationType = 'distance' | 'time';
+
+export type TargetType = 'pace' | 'hr_zone';
+
+export type PaceStrategy = 'center' | 'slow' | 'fast';
+
+export type ZoneKey = 'z1' | 'z2' | 'z3' | 'z4' | 'z5';
+
+export type ZoneStartSpeeds = Record<ZoneKey, number>;
+
+export interface WorkoutStep {
+  id: string;
+  phaseType: PhaseType;
+  label: string;
+  durationType: DurationType;
+  /** km if durationType === 'distance', seconds if durationType === 'time' */
+  durationValue: number;
+  targetType: TargetType;
+  /** seconds per km (if pace) or bpm (if hr_zone) */
+  targetMin: number;
+  /** seconds per km (if pace) or bpm (if hr_zone) */
+  targetMax: number;
+  zoneName?: string;
+  inclinePct?: number;
+}
+
+export interface SafetySettings {
+  minSpeedKmh: number;
+  maxSpeedKmh: number;
+  defaultHrStartSpeedKmh: number;
+  zoneStartSpeeds: ZoneStartSpeeds;
+  adaptiveZoneMemory: boolean;
+  paceStrategy: PaceStrategy;
+  hrCheckIntervalSec: number;
+  hrSpeedStepKmh: number;
+  coldStartWindowSec: number;
+  hrTrendBrakeBpmPer10s: number;
+  enableInclineAssist: boolean;
+  baseInclinePct: number;
+  maxInclinePct: number;
+  coldStartInclineBoostPct: number;
+  voiceFeedback: boolean;
+}
+
+export interface AiSettings {
+  provider: 'gemini' | 'openai';
+  apiKey: string;
+  model: string;
+}
+
+export interface TreadmillTelemetry {
+  connected: boolean;
+  deviceName: string;
+  source: 'ftms' | 'simulator' | 'none';
+  speedKmh: number;
+  totalDistanceM: number;
+  elapsedTimeS: number;
+  heartRateBpm: number;
+  inclinationPct: number;
+  status: 'idle' | 'running' | 'paused' | 'stopped';
+}
+
+export interface LogEntry {
+  id: string;
+  timestamp: string;
+  message: string;
+  level: 'info' | 'warn' | 'error' | 'ble';
+}
+
+export interface HrSample {
+  timeSec: number;
+  bpm: number;
+}
+
+export interface SimulationPoint {
+  timeSec: number;
+  distanceKm: number;
+  stepIdx: number;
+  stepLabel: string;
+  targetType: TargetType;
+  targetMin: number;
+  targetMax: number;
+  hrBpm: number;
+  steadyHrBpm: number;
+  speedKmh: number;
+  commandedSpeedKmh: number;
+  inclinePct: number;
+  commandedInclinePct: number;
+}
+
+export interface SimulationBlockStats {
+  stepIdx: number;
+  label: string;
+  targetType: TargetType;
+  zoneName?: string;
+  targetMin: number;
+  targetMax: number;
+  durationSec: number;
+  distanceKm: number;
+  timeInZonePct: number;
+  timeToEnterZoneSec: number | null;
+  maxOvershootBpm: number;
+  avgSpeedKmh: number;
+  maxInclinePct: number;
+}
+
+export interface SimulationSummary {
+  mode: 'smart' | 'legacy';
+  totalTimeSec: number;
+  totalDistKm: number;
+  hrTimeInZonePct: number;
+  avgTimeToEnterZoneSec: number | null;
+  firstHrBlockEntrySec: number | null;
+  maxOvershootBpm: number;
+  speedChangesCount: number;
+  inclineChangesCount: number;
+  maxInclineUsedPct: number;
+  blockStats: SimulationBlockStats[];
+}
+
+export interface WorkoutSimulationResult {
+  points: SimulationPoint[];
+  summary: SimulationSummary;
+}

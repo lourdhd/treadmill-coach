@@ -1,0 +1,10 @@
+{
+  "name": "Treadmill Coach FTMS",
+  "short_name": "TreadmillCoach",
+  "description": "Automazione allenamenti tapis roulant FTMS (Adidas T24c) da screenshot",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0d0f14",
+  "theme_color": "#ff5722",
+  "orientation": "portrait"
+}
