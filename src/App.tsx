@@ -26,10 +26,13 @@ import {
 } from 'lucide-react';
 import type {
   AiSettings,
+  ElevenLabsVoiceOption,
   HrSample,
   LogEntry,
   SafetySettings,
   TreadmillTelemetry,
+  TtsSettings,
+  TtsUsageStats,
   WorkoutStep,
   ZoneKey,
 } from './types/workout';
@@ -38,6 +41,7 @@ import { TreadmillSimulator } from './services/treadmillSimulator';
 import {
   SAMPLE_WORKOUT_FROM_SCREENSHOT,
   parseWorkoutScreenshots,
+  testGeminiApiKey,
 } from './services/visionParser';
 import {
   DEFAULT_ZONE_START_SPEEDS,
@@ -52,8 +56,20 @@ import {
   playTransitionBeep,
   roundToHalf,
   roundToOneDecimal,
-  speakItalian,
 } from './services/hrController';
+import {
+  DEFAULT_ELEVENLABS_VOICES,
+  DEFAULT_TTS_SETTINGS,
+  buildStepCueText,
+  clearTtsAudioCache,
+  estimateWorkoutTtsCost,
+  fetchUserElevenLabsVoices,
+  getCachedAudioCount,
+  getTtsUsage,
+  precacheWorkoutAudio,
+  speakCue,
+  unlockAudioForMobile,
+} from './services/ttsService';
 import { SimulationView } from './components/SimulationView';
 
 type Tab = 'workout' | 'run' | 'simulation' | 'settings';
@@ -79,7 +95,7 @@ const DEFAULT_SAFETY: SafetySettings = {
 const DEFAULT_AI: AiSettings = {
   provider: 'gemini',
   apiKey: '',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.8-flash',
 };
 
 function loadStored<T>(key: string, fallback: T): T {
@@ -124,11 +140,27 @@ export function App() {
   const [aiSettings, setAiSettings] = useState<AiSettings>(() =>
     loadStored('tc_ai_settings', DEFAULT_AI),
   );
+  const [ttsSettings, setTtsSettings] = useState<TtsSettings>(() =>
+    loadStored('tc_tts_settings_v1', DEFAULT_TTS_SETTINGS),
+  );
+  const [ttsUsage, setTtsUsage] = useState<TtsUsageStats>(() => getTtsUsage());
+  const [cachedAudioCount, setCachedAudioCount] = useState<number>(0);
+  const [ttsVoices, setTtsVoices] = useState<ElevenLabsVoiceOption[]>(DEFAULT_ELEVENLABS_VOICES);
+  const [ttsBusy, setTtsBusy] = useState(false);
+  const [ttsStatusMsg, setTtsStatusMsg] = useState<string | null>(null);
+  const [workoutTtsEstimate, setWorkoutTtsEstimate] = useState<{
+    totalCues: number;
+    alreadyCached: number;
+    toGenerate: number;
+    estimatedCredits: number;
+  } | null>(null);
 
-  // Screenshot upload state
+  // Screenshot upload & Gemini key test state
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [parsing, setParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
+  const [geminiTesting, setGeminiTesting] = useState(false);
+  const [geminiTestStatus, setGeminiTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Telemetry & device state
@@ -203,6 +235,27 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('tc_ai_settings', JSON.stringify(aiSettings));
   }, [aiSettings]);
+
+  useEffect(() => {
+    localStorage.setItem('tc_tts_settings_v1', JSON.stringify(ttsSettings));
+  }, [ttsSettings]);
+
+  const refreshTtsStats = useCallback(async () => {
+    setTtsUsage(getTtsUsage());
+    const count = await getCachedAudioCount();
+    setCachedAudioCount(count);
+    const est = await estimateWorkoutTtsCost(steps, ttsSettings);
+    setWorkoutTtsEstimate({
+      totalCues: est.totalCues,
+      alreadyCached: est.alreadyCached,
+      toGenerate: est.toGenerate,
+      estimatedCredits: est.estimatedCredits,
+    });
+  }, [steps, ttsSettings]);
+
+  useEffect(() => {
+    void refreshTtsStats();
+  }, [refreshTtsStats, tab]);
 
   // Screen Wake Lock while workout is active
   useEffect(() => {
@@ -322,6 +375,7 @@ export function App() {
 
   const startWorkout = async () => {
     if (!steps.length || !telemetry.connected) return;
+    unlockAudioForMobile();
     setWorkoutCompleted(false);
     setCurrentStepIdx(0);
     setStepStartDistM(telemetry.totalDistanceM);
@@ -339,7 +393,12 @@ export function App() {
     await sendStartCommand();
     await applyStepTarget(first, 0);
     playTransitionBeep(880, 180);
-    speakItalian(`Allenamento avviato. Fase 1: ${first.label}`, safety.voiceFeedback);
+    void speakCue(
+      `Allenamento avviato. ${buildStepCueText(first)}`,
+      safety.voiceFeedback,
+      ttsSettings,
+      addLog,
+    ).then(() => refreshTtsStats());
     addLog(`Allenamento avviato: ${steps.length} blocchi`, 'info');
   };
 
@@ -348,6 +407,7 @@ export function App() {
       await sendPauseCommand();
       addLog('Allenamento in pausa', 'warn');
     } else {
+      unlockAudioForMobile();
       hrSamplesRef.current = [];
       lastResumeWorkoutSecRef.current = workoutElapsedSecRef.current;
       setHrCountdownSec(safety.hrCheckIntervalSec);
@@ -365,7 +425,12 @@ export function App() {
     await sendInclineCommand(safety.baseInclinePct);
     await sendStopCommand();
     playTransitionBeep(440, 250);
-    speakItalian('Allenamento terminato.', safety.voiceFeedback);
+    void speakCue(
+      'Allenamento terminato.',
+      safety.voiceFeedback,
+      ttsSettings,
+      addLog,
+    ).then(() => refreshTtsStats());
     addLog('Allenamento fermato dall’utente', 'warn');
   };
 
@@ -377,7 +442,12 @@ export function App() {
         await sendInclineCommand(safety.baseInclinePct);
         await sendStopCommand();
         playTransitionBeep(1046, 300);
-        speakItalian('Allenamento completato! Ottimo lavoro.', safety.voiceFeedback);
+        void speakCue(
+          'Allenamento completato! Ottimo lavoro.',
+          safety.voiceFeedback,
+          ttsSettings,
+          addLog,
+        ).then(() => refreshTtsStats());
         addLog('Tutti i blocchi completati!', 'info');
         return;
       }
@@ -390,16 +460,18 @@ export function App() {
       await applyStepTarget(nextStep, workoutElapsedSecRef.current);
 
       playTransitionBeep(880, 180);
-      const targetDesc =
-        nextStep.targetType === 'pace'
-          ? `ritmo ${formatPace(nextStep.targetMin)}`
-          : `${nextStep.zoneName || 'zona cardio'} ${nextStep.targetMin} ${nextStep.targetMax} battiti`;
-      speakItalian(`Prossima fase: ${nextStep.label}, ${targetDesc}`, safety.voiceFeedback);
+      void speakCue(
+        buildStepCueText(nextStep),
+        safety.voiceFeedback,
+        ttsSettings,
+        addLog,
+      ).then(() => refreshTtsStats());
       addLog(`Passaggio al blocco ${nextIdx + 1}/${steps.length}: ${nextStep.label}`, 'info');
     },
     [
       addLog,
       applyStepTarget,
+      refreshTtsStats,
       safety.baseInclinePct,
       safety.voiceFeedback,
       sendInclineCommand,
@@ -407,6 +479,7 @@ export function App() {
       steps,
       telemetry.elapsedTimeS,
       telemetry.totalDistanceM,
+      ttsSettings,
     ],
   );
 
@@ -905,6 +978,33 @@ export function App() {
                   <Plus size={16} /> Aggiungi blocco
                 </button>
                 <div className="row" style={{ gap: 8 }}>
+                  {ttsSettings.provider === 'elevenlabs' &&
+                    ttsSettings.elevenLabsApiKey.trim() &&
+                    safety.voiceFeedback && (
+                      <button
+                        className="btn btn-secondary"
+                        disabled={ttsBusy}
+                        onClick={async () => {
+                          setTtsBusy(true);
+                          try {
+                            const res = await precacheWorkoutAudio(steps, ttsSettings);
+                            setTtsStatusMsg(
+                              `Pre-caricati ${res.generated} nuovi clip (${res.fromCache} già in cache, ${res.creditsSpent} crediti).`,
+                            );
+                            await refreshTtsStats();
+                          } catch (err) {
+                            setTtsStatusMsg((err as Error).message);
+                          } finally {
+                            setTtsBusy(false);
+                          }
+                        }}
+                      >
+                        <Volume2 size={16} />
+                        {workoutTtsEstimate && workoutTtsEstimate.toGenerate === 0
+                          ? 'Audio in cache'
+                          : `Pre-carica audio (~${workoutTtsEstimate?.estimatedCredits ?? 0} cr)`}
+                      </button>
+                    )}
                   <button className="btn btn-secondary" onClick={() => setTab('simulation')}>
                     <TrendingUp size={16} /> Simula
                   </button>
@@ -1252,6 +1352,17 @@ export function App() {
                 <h2 className="card-title">
                   <Sparkles size={18} color="#ff5722" /> Vision AI (Lettura Screenshot)
                 </h2>
+                {aiSettings.provider === 'gemini' && (
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-secondary btn-sm"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    Crea Key Gratis
+                  </a>
+                )}
               </div>
 
               <div className="grid-2">
@@ -1262,14 +1373,15 @@ export function App() {
                     value={aiSettings.provider}
                     onChange={(e) => {
                       const provider = e.target.value as 'gemini' | 'openai';
+                      setGeminiTestStatus(null);
                       setAiSettings((p) => ({
                         ...p,
                         provider,
-                        model: provider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini',
+                        model: provider === 'gemini' ? 'gemini-3.8-flash' : 'gpt-4o-mini',
                       }));
                     }}
                   >
-                    <option value="gemini">Google Gemini</option>
+                    <option value="gemini">Google Gemini (Free Tier)</option>
                     <option value="openai">OpenAI</option>
                   </select>
                 </div>
@@ -1278,22 +1390,326 @@ export function App() {
                   <label>Modello</label>
                   <input
                     className="input"
+                    list={aiSettings.provider === 'gemini' ? 'gemini-models' : undefined}
                     value={aiSettings.model}
                     onChange={(e) => setAiSettings((p) => ({ ...p, model: e.target.value }))}
                   />
+                  {aiSettings.provider === 'gemini' && (
+                    <datalist id="gemini-models">
+                      <option value="gemini-3.8-flash" />
+                      <option value="gemini-3.5-flash-lite" />
+                      <option value="gemini-3-flash-preview" />
+                      <option value="gemini-2.5-flash" />
+                    </datalist>
+                  )}
                 </div>
               </div>
 
               <div className="field" style={{ marginTop: 10 }}>
                 <label>API Key (salvata solo localmente nel tuo browser)</label>
-                <input
-                  className="input"
-                  type="password"
-                  placeholder={aiSettings.provider === 'gemini' ? 'AIza...' : 'sk-...'}
-                  value={aiSettings.apiKey}
-                  onChange={(e) => setAiSettings((p) => ({ ...p, apiKey: e.target.value }))}
-                />
+                <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                  <input
+                    className="input"
+                    type="password"
+                    placeholder={aiSettings.provider === 'gemini' ? 'AIza...' : 'sk-...'}
+                    value={aiSettings.apiKey}
+                    onChange={(e) => {
+                      setGeminiTestStatus(null);
+                      setAiSettings((p) => ({ ...p, apiKey: e.target.value }));
+                    }}
+                  />
+                  {aiSettings.provider === 'gemini' && (
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={geminiTesting || !aiSettings.apiKey.trim()}
+                      onClick={async () => {
+                        setGeminiTesting(true);
+                        try {
+                          const res = await testGeminiApiKey(aiSettings.apiKey, aiSettings.model);
+                          setGeminiTestStatus({ ok: res.ok, msg: res.message });
+                        } catch (err) {
+                          setGeminiTestStatus({ ok: false, msg: (err as Error).message });
+                        } finally {
+                          setGeminiTesting(false);
+                        }
+                      }}
+                    >
+                      {geminiTesting ? 'Verifico...' : 'Testa Key'}
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {geminiTestStatus && (
+                <div
+                  className={`alert ${geminiTestStatus.ok ? 'alert-info' : 'alert-warn'}`}
+                  style={{ marginTop: 10 }}
+                >
+                  {geminiTestStatus.msg}
+                </div>
+              )}
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  <Volume2 size={18} color="#22c55e" /> Voce &amp; Audio (ElevenLabs + Cache)
+                </h2>
+                <a
+                  href="https://elevenlabs.io/app/settings/api-keys"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-secondary btn-sm"
+                  style={{ textDecoration: 'none' }}
+                >
+                  Key ElevenLabs
+                </a>
+              </div>
+
+              <div className="grid-2">
+                <div className="field">
+                  <label>Motore Voce</label>
+                  <select
+                    className="select"
+                    value={ttsSettings.provider}
+                    onChange={(e) =>
+                      setTtsSettings((p) => ({
+                        ...p,
+                        provider: e.target.value as TtsSettings['provider'],
+                      }))
+                    }
+                  >
+                    <option value="browser">Browser (Web Speech gratis)</option>
+                    <option value="elevenlabs">ElevenLabs (voce neurale + cache)</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label>Avvisi Vocali</label>
+                  <button
+                    className={`btn ${safety.voiceFeedback ? 'btn-success' : 'btn-secondary'}`}
+                    onClick={() => setSafety((p) => ({ ...p, voiceFeedback: !p.voiceFeedback }))}
+                  >
+                    <Volume2 size={16} />
+                    {safety.voiceFeedback ? 'ATTIVI (Italiano)' : 'DISATTIVI'}
+                  </button>
+                </div>
+              </div>
+
+              {ttsSettings.provider === 'elevenlabs' && (
+                <>
+                  <div className="field" style={{ marginTop: 10 }}>
+                    <label>ElevenLabs API Key (solo localStorage)</label>
+                    <input
+                      className="input"
+                      type="password"
+                      placeholder="sk_..."
+                      value={ttsSettings.elevenLabsApiKey}
+                      onChange={(e) =>
+                        setTtsSettings((p) => ({ ...p, elevenLabsApiKey: e.target.value }))
+                      }
+                    />
+                  </div>
+
+                  <div className="grid-2" style={{ marginTop: 10 }}>
+                    <div className="field">
+                      <label>Modello ElevenLabs</label>
+                      <select
+                        className="select"
+                        value={ttsSettings.modelId}
+                        onChange={(e) =>
+                          setTtsSettings((p) => ({
+                            ...p,
+                            modelId: e.target.value as TtsSettings['modelId'],
+                          }))
+                        }
+                      >
+                        <option value="eleven_flash_v2_5">
+                          Flash v2.5 (0,5 cr/char · ~20k/mese free)
+                        </option>
+                        <option value="eleven_multilingual_v2">
+                          Multilingual v2 (1 cr/char · ~10k/mese)
+                        </option>
+                      </select>
+                    </div>
+
+                    <div className="field">
+                      <label>Tetto Mensile Crediti (Free = 10.000)</label>
+                      <input
+                        className="input"
+                        type="number"
+                        step="500"
+                        min="500"
+                        max="10000"
+                        value={ttsSettings.monthlyCreditLimit}
+                        onChange={(e) =>
+                          setTtsSettings((p) => ({
+                            ...p,
+                            monthlyCreditLimit: Number(e.target.value),
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="field" style={{ marginTop: 10 }}>
+                    <label>Voce (Multilingue / Italiana)</label>
+                    <div className="row" style={{ gap: 8, flexWrap: 'nowrap' }}>
+                      <select
+                        className="select"
+                        value={ttsSettings.voiceId}
+                        onChange={(e) => {
+                          const found = ttsVoices.find((v) => v.voiceId === e.target.value);
+                          setTtsSettings((p) => ({
+                            ...p,
+                            voiceId: e.target.value,
+                            voiceName: found?.name || p.voiceName,
+                          }));
+                        }}
+                      >
+                        {ttsVoices.map((v) => (
+                          <option key={v.voiceId} value={v.voiceId}>
+                            {v.name} {v.labels ? `(${v.labels})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        style={{ whiteSpace: 'nowrap' }}
+                        disabled={ttsBusy || !ttsSettings.elevenLabsApiKey.trim()}
+                        onClick={async () => {
+                          setTtsBusy(true);
+                          try {
+                            const voices = await fetchUserElevenLabsVoices(
+                              ttsSettings.elevenLabsApiKey,
+                            );
+                            if (voices.length > 0) {
+                              setTtsVoices(voices);
+                              setTtsStatusMsg(`Caricate ${voices.length} voci dal tuo account ElevenLabs.`);
+                            } else {
+                              setTtsStatusMsg('Nessuna voce trovata nel tuo account.');
+                            }
+                          } catch (err) {
+                            setTtsStatusMsg((err as Error).message);
+                          } finally {
+                            setTtsBusy(false);
+                          }
+                        }}
+                      >
+                        Carica mie voci
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ marginTop: 12 }}>
+                    <div
+                      className="row"
+                      style={{
+                        justifyContent: 'space-between',
+                        fontSize: '0.78rem',
+                        color: 'var(--muted)',
+                        marginBottom: 6,
+                      }}
+                    >
+                      <span>
+                        Budget {ttsUsage.monthKey}:{' '}
+                        <strong style={{ color: 'var(--text)' }}>
+                          {ttsUsage.creditsUsed} / {ttsSettings.monthlyCreditLimit}
+                        </strong>{' '}
+                        crediti
+                      </span>
+                      <span>
+                        Cache hit: <strong>{ttsUsage.cacheHits}</strong> · Clip salvati:{' '}
+                        <strong>{cachedAudioCount}</strong>
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (ttsUsage.creditsUsed / Math.max(1, ttsSettings.monthlyCreditLimit)) * 100,
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row" style={{ marginTop: 12 }}>
+                    <button
+                      className={`btn btn-sm ${ttsSettings.cacheEnabled ? 'btn-success' : 'btn-secondary'}`}
+                      onClick={() =>
+                        setTtsSettings((p) => ({ ...p, cacheEnabled: !p.cacheEnabled }))
+                      }
+                    >
+                      Cache locale: {ttsSettings.cacheEnabled ? 'ATTIVA' : 'OFF'}
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={ttsBusy || !ttsSettings.elevenLabsApiKey.trim()}
+                      onClick={async () => {
+                        unlockAudioForMobile();
+                        setTtsBusy(true);
+                        try {
+                          await speakCue(
+                            'Zona 2, 143 153 battiti. Buon allenamento!',
+                            true,
+                            ttsSettings,
+                            addLog,
+                          );
+                          setTtsStatusMsg('Test voce riprodotto! Controlla la cache aggiornata.');
+                          await refreshTtsStats();
+                        } catch (err) {
+                          setTtsStatusMsg((err as Error).message);
+                        } finally {
+                          setTtsBusy(false);
+                        }
+                      }}
+                    >
+                      Testa voce
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={ttsBusy || !ttsSettings.elevenLabsApiKey.trim() || steps.length === 0}
+                      onClick={async () => {
+                        setTtsBusy(true);
+                        try {
+                          const res = await precacheWorkoutAudio(steps, ttsSettings);
+                          setTtsStatusMsg(
+                            `Pre-caricati ${res.generated} nuovi clip (${res.fromCache} già in cache, ${res.creditsSpent} crediti spesi).`,
+                          );
+                          await refreshTtsStats();
+                        } catch (err) {
+                          setTtsStatusMsg((err as Error).message);
+                        } finally {
+                          setTtsBusy(false);
+                        }
+                      }}
+                    >
+                      Pre-carica allenamento (~{workoutTtsEstimate?.estimatedCredits ?? 0} cr)
+                    </button>
+                    <button
+                      className="btn btn-danger btn-sm"
+                      disabled={ttsBusy || cachedAudioCount === 0}
+                      onClick={async () => {
+                        await clearTtsAudioCache();
+                        await refreshTtsStats();
+                        setTtsStatusMsg('Cache audio svuotata.');
+                      }}
+                    >
+                      Svuota cache
+                    </button>
+                  </div>
+
+                  {ttsStatusMsg && (
+                    <div className="alert alert-info" style={{ marginTop: 10 }}>
+                      {ttsStatusMsg}
+                    </div>
+                  )}
+                </>
+              )}
             </section>
 
             <section className="card">
@@ -1495,16 +1911,6 @@ export function App() {
                   </div>
                 </div>
               )}
-
-              <div className="row" style={{ marginTop: 14, alignItems: 'center' }}>
-                <button
-                  className={`btn ${safety.voiceFeedback ? 'btn-success' : 'btn-secondary'}`}
-                  onClick={() => setSafety((p) => ({ ...p, voiceFeedback: !p.voiceFeedback }))}
-                >
-                  <Volume2 size={16} />
-                  Avvisi vocali in italiano: {safety.voiceFeedback ? 'ATTIVI' : 'DISATTIVI'}
-                </button>
-              </div>
             </section>
           </>
         )}

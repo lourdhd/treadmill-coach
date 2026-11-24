@@ -142,7 +142,7 @@ export async function parseWorkoutScreenshots(
   const encodedImages = await Promise.all(files.map(fileToBase64));
 
   if (aiSettings.provider === 'gemini') {
-    const model = aiSettings.model || 'gemini-2.5-flash';
+    const model = aiSettings.model || 'gemini-3.8-flash';
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       model,
     )}:generateContent?key=${encodeURIComponent(aiSettings.apiKey.trim())}`;
@@ -217,4 +217,53 @@ export async function parseWorkoutScreenshots(
   const text = json.choices?.[0]?.message?.content;
   if (!text) throw new Error('Risposta vuota da OpenAI API.');
   return normalizeSteps(extractJsonFromText(text).steps);
+}
+
+export async function testGeminiApiKey(
+  apiKey: string,
+  selectedModel: string,
+): Promise<{ ok: boolean; message: string; availableModels?: string[] }> {
+  const key = apiKey.trim();
+  if (!key) {
+    return { ok: false, message: 'Inserisci prima una Gemini API Key.' };
+  }
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`,
+  );
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return {
+      ok: false,
+      message:
+        res.status === 400 || res.status === 403
+          ? `Chiave non valida o bloccata (HTTP ${res.status}). Verifica su Google AI Studio.`
+          : `Errore HTTP ${res.status}: ${errText.slice(0, 140)}`,
+    };
+  }
+
+  const data = (await res.json()) as {
+    models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+  };
+
+  const flashModels = (data.models || [])
+    .filter(
+      (m) =>
+        m.name &&
+        m.name.includes('flash') &&
+        (m.supportedGenerationMethods || []).includes('generateContent'),
+    )
+    .map((m) => m.name!.replace(/^models\//, ''));
+
+  const modelOk =
+    flashModels.length === 0 || flashModels.includes(selectedModel.trim());
+
+  return {
+    ok: true,
+    availableModels: flashModels.slice(0, 6),
+    message: modelOk
+      ? `API Key Gemini valida! (${flashModels.length} modelli Flash disponibili)`
+      : `Chiave valida, ma "${selectedModel}" non compare tra i modelli Flash: prova ${flashModels[0] || 'gemini-3.8-flash'}.`,
+  };
 }

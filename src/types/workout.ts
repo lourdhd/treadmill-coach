@@ -50,6 +50,32 @@ export interface AiSettings {
   model: string;
 }
 
+export type TtsProvider = 'browser' | 'elevenlabs';
+
+export interface TtsSettings {
+  provider: TtsProvider;
+  elevenLabsApiKey: string;
+  voiceId: string;
+  voiceName?: string;
+  modelId: 'eleven_flash_v2_5' | 'eleven_multilingual_v2';
+  monthlyCreditLimit: number;
+  cacheEnabled: boolean;
+}
+
+export interface TtsUsageStats {
+  monthKey: string;
+  charsUsed: number;
+  creditsUsed: number;
+  apiCalls: number;
+  cacheHits: number;
+}
+
+export interface ElevenLabsVoiceOption {
+  voiceId: string;
+  name: string;
+  labels?: string;
+}
+
 export interface TreadmillTelemetry {
   connected: boolean;
   deviceName: string;
