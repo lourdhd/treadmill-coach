@@ -158,6 +158,17 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
     const hrTicks = [minHr, Math.round((minHr + maxHr) / 2), maxHr];
     const timeTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(maxTime * r));
 
+    const smartHrPath = buildPath(smartSim.points, (p) => xOf(p.timeSec), (p) => yHr(p.hrBpm));
+    const smartSpeedPath = buildPath(smartSim.points, (p) => xOf(p.timeSec), (p) => ySpeed(p.speedKmh));
+    const smartInclinePath = buildPath(smartSim.points, (p) => xOf(p.timeSec), (p) => yIncline(p.inclinePct));
+
+    const buildAreaPath = (linePath: string, baselineY: number) => {
+      if (!linePath || smartSim.points.length === 0) return '';
+      const firstX = xOf(smartSim.points[0].timeSec).toFixed(1);
+      const lastX = xOf(smartSim.points[smartSim.points.length - 1].timeSec).toFixed(1);
+      return `${linePath} L${lastX},${baselineY.toFixed(1)} L${firstX},${baselineY.toFixed(1)} Z`;
+    };
+
     return {
       W,
       H1,
@@ -179,11 +190,14 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
       yHr,
       ySpeed,
       yIncline,
-      smartHrPath: buildPath(smartSim.points, (p) => xOf(p.timeSec), (p) => yHr(p.hrBpm)),
+      smartHrPath,
+      smartHrAreaPath: buildAreaPath(smartHrPath, H1 - padB),
       legacyHrPath: buildPath(legacySim.points, (p) => xOf(p.timeSec), (p) => yHr(p.hrBpm)),
-      smartSpeedPath: buildPath(smartSim.points, (p) => xOf(p.timeSec), (p) => ySpeed(p.speedKmh)),
+      smartSpeedPath,
+      smartSpeedAreaPath: buildAreaPath(smartSpeedPath, H2 - padB),
       legacySpeedPath: buildPath(legacySim.points, (p) => xOf(p.timeSec), (p) => ySpeed(p.speedKmh)),
-      smartInclinePath: buildPath(smartSim.points, (p) => xOf(p.timeSec), (p) => yIncline(p.inclinePct)),
+      smartInclinePath,
+      smartInclineAreaPath: buildAreaPath(smartInclinePath, H2 - padB),
       blocks,
       hrTicks,
       timeTicks,
@@ -198,7 +212,10 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
       <section className="card">
         <div className="card-header">
           <h2 className="card-title">
-            <TrendingUp size={18} color="#ff5722" /> Simulazione Calibrata (Curva Reale)
+            <span className="icon-chip">
+              <TrendingUp size={16} />
+            </span>
+            Simulazione Calibrata (Curva Reale)
           </h2>
           <span className="badge badge-hr">72 bpm → 142 bpm @ 6&apos;25&quot;/km</span>
         </div>
@@ -247,7 +264,10 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
       <section className="card">
         <div className="card-header">
           <h2 className="card-title">
-            <Gauge size={18} color="#22c55e" /> Nuovo PD + Pendenza vs Vecchio 15s
+            <span className="icon-chip green">
+              <Gauge size={16} />
+            </span>
+            Nuovo PD + Pendenza vs Vecchio 15s
           </h2>
           <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
             Durata: {formatDuration(sSum.totalTimeSec)} · {sSum.totalDistKm.toFixed(2)} km
@@ -263,10 +283,10 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
             </div>
           </div>
 
-          <div className="kpi-card">
+          <div className="kpi-card cyan">
             <span className="kpi-label">Ingresso 1° blocco FC</span>
             <div className="kpi-values">
-              <span className="kpi-smart">
+              <span className="kpi-smart" style={{ color: 'var(--blue)' }}>
                 {sSum.firstHrBlockEntrySec !== null ? `${sSum.firstHrBlockEntrySec}s` : 'Mai'}
               </span>
               {showLegacy && (
@@ -277,7 +297,7 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
             </div>
           </div>
 
-          <div className="kpi-card">
+          <div className="kpi-card rose">
             <span className="kpi-label">Overshoot Massimo</span>
             <div className="kpi-values">
               <span className="kpi-smart" style={{ color: sSum.maxOvershootBpm <= 3 ? 'var(--green)' : 'var(--yellow)' }}>
@@ -287,10 +307,10 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
             </div>
           </div>
 
-          <div className="kpi-card">
+          <div className="kpi-card amber">
             <span className="kpi-label">Pendenza Max Usata</span>
             <div className="kpi-values">
-              <span className="kpi-smart" style={{ color: '#fb923c' }}>
+              <span className="kpi-smart" style={{ color: 'var(--amber)' }}>
                 {sSum.maxInclineUsedPct.toFixed(1)}%
               </span>
               <span className="kpi-legacy">
@@ -318,6 +338,20 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
             role="img"
             aria-label="Grafico simulazione frequenza cardiaca"
           >
+            <defs>
+              <linearGradient id="hrAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="rgba(255, 46, 99, 0.34)" />
+                <stop offset="100%" stopColor="rgba(255, 46, 99, 0.0)" />
+              </linearGradient>
+              <filter id="hrLineGlow" x="-10%" y="-20%" width="120%" height="140%">
+                <feGaussianBlur stdDeviation="2.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
             {/* Shaded target HR zones per HR block */}
             {chartGeometry.blocks.map((b) => {
               if (b.targetType !== 'hr_zone') return null;
@@ -332,9 +366,9 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
                   y={yTop}
                   width={Math.max(1, x2 - x1)}
                   height={Math.max(2, yBot - yTop)}
-                  fill="rgba(34, 197, 94, 0.16)"
-                  stroke="rgba(34, 197, 94, 0.35)"
-                  strokeWidth="0.8"
+                  fill="rgba(200, 255, 0, 0.13)"
+                  stroke="rgba(200, 255, 0, 0.42)"
+                  strokeWidth="0.9"
                 />
               );
             })}
@@ -397,20 +431,24 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
               <path
                 d={chartGeometry.legacyHrPath}
                 fill="none"
-                stroke="#94a3b8"
-                strokeWidth="1.8"
+                stroke="#64748b"
+                strokeWidth="1.7"
                 strokeDasharray="5,4"
               />
             )}
 
-            {/* Smart solid curve */}
+            {/* Smart area & solid glowing curve */}
+            {chartGeometry.smartHrAreaPath && (
+              <path d={chartGeometry.smartHrAreaPath} fill="url(#hrAreaGrad)" />
+            )}
             {chartGeometry.smartHrPath && (
               <path
                 d={chartGeometry.smartHrPath}
                 fill="none"
-                stroke="#f43f5e"
-                strokeWidth="2.5"
+                stroke="#ff2e63"
+                strokeWidth="2.6"
                 strokeLinecap="round"
+                filter="url(#hrLineGlow)"
               />
             )}
 
@@ -435,11 +473,14 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
       <section className="card">
         <div className="card-header">
           <h2 className="card-title">
-            <Mountain size={18} color="#fb923c" /> Velocità (km/h) &amp; Pendenza (%)
+            <span className="icon-chip amber">
+              <Mountain size={16} />
+            </span>
+            Velocità (km/h) &amp; Pendenza (%)
           </h2>
           <div className="row" style={{ gap: 10, fontSize: '0.75rem' }}>
-            <span style={{ color: '#3b82f6', fontWeight: 700 }}>━ Velocità</span>
-            <span style={{ color: '#fb923c', fontWeight: 700 }}>━ Pendenza %</span>
+            <span style={{ color: '#00e5ff', fontWeight: 700 }}>━ Velocità</span>
+            <span style={{ color: '#ff9f1c', fontWeight: 700 }}>━ Pendenza %</span>
             {showLegacy && <span style={{ color: '#64748b' }}>┄ Vel. vecchia</span>}
           </div>
         </div>
@@ -451,6 +492,16 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
             role="img"
             aria-label="Grafico velocità e pendenza simulate"
           >
+            <defs>
+              <linearGradient id="speedAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="rgba(0, 229, 255, 0.24)" />
+                <stop offset="100%" stopColor="rgba(0, 229, 255, 0.0)" />
+              </linearGradient>
+              <linearGradient id="inclineAreaGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="rgba(255, 159, 28, 0.24)" />
+                <stop offset="100%" stopColor="rgba(255, 159, 28, 0.0)" />
+              </linearGradient>
+            </defs>
             {[chartGeometry.minSpeed, Math.round((chartGeometry.minSpeed + chartGeometry.maxSpeed) / 2), chartGeometry.maxSpeed].map(
               (spd) => {
                 const y = chartGeometry.ySpeed(spd);
@@ -504,21 +555,27 @@ export function SimulationView({ steps, safety }: SimulationViewProps) {
               />
             )}
 
+            {chartGeometry.smartSpeedAreaPath && (
+              <path d={chartGeometry.smartSpeedAreaPath} fill="url(#speedAreaGrad)" />
+            )}
             {chartGeometry.smartSpeedPath && (
               <path
                 d={chartGeometry.smartSpeedPath}
                 fill="none"
-                stroke="#3b82f6"
-                strokeWidth="2.3"
+                stroke="#00e5ff"
+                strokeWidth="2.4"
               />
             )}
 
+            {chartGeometry.smartInclineAreaPath && (
+              <path d={chartGeometry.smartInclineAreaPath} fill="url(#inclineAreaGrad)" />
+            )}
             {chartGeometry.smartInclinePath && (
               <path
                 d={chartGeometry.smartInclinePath}
                 fill="none"
-                stroke="#fb923c"
-                strokeWidth="2.2"
+                stroke="#ff9f1c"
+                strokeWidth="2.3"
               />
             )}
 

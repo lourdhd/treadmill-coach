@@ -73,6 +73,12 @@ import {
   unlockAudioForMobile,
 } from './services/ttsService';
 import { SimulationView } from './components/SimulationView';
+import {
+  InclineRampGraphic,
+  LiveHrGauge,
+  WorkoutProfileBar,
+  WorkoutTimelineStrip,
+} from './components/LiveVisuals';
 
 type Tab = 'workout' | 'run' | 'simulation' | 'settings';
 
@@ -726,19 +732,41 @@ export function App() {
     <div className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
-          <div>
-            <h1>Treadmill Coach FTMS</h1>
-            <span>
-              {telemetry.connected
-                ? `${telemetry.deviceName} · ${telemetry.status.toUpperCase()}`
-                : 'Adidas T24c · Non connesso'}
-            </span>
+          <div className="brand-emblem" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <path
+                d="M3 13h3.2l2.3-6.5L12.1 18l2.6-7.2 1.8 2.2H21"
+                stroke="currentColor"
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <div className="brand-text">
+            <h1>
+              Treadmill Coach
+              <span className={`status-chip ${telemetry.connected ? 'live' : ''}`}>
+                {telemetry.connected
+                  ? telemetry.source === 'simulator'
+                    ? 'SIMULATORE'
+                    : 'LIVE FTMS'
+                  : 'STANDBY'}
+              </span>
+            </h1>
+            <div className="brand-sub">
+              <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
+              <span>
+                {telemetry.connected
+                  ? `${telemetry.deviceName} · ${telemetry.status.toUpperCase()}`
+                  : 'Adidas T24c · Pronto per connessione'}
+              </span>
+            </div>
           </div>
         </div>
         {tab !== 'run' && (
           <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
-            <Play size={15} /> Vai a Corsa
+            <Play size={14} /> Corsa Live
           </button>
         )}
       </header>
@@ -750,7 +778,10 @@ export function App() {
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">
-                  <ImagePlus size={18} color="#ff5722" /> Carica Screenshot Allenamento
+                  <span className="icon-chip">
+                    <ImagePlus size={16} />
+                  </span>
+                  Carica Screenshot Allenamento
                 </h2>
                 <button
                   className="btn btn-secondary btn-sm"
@@ -831,24 +862,35 @@ export function App() {
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">
-                  <Activity size={18} color="#ff5722" /> Blocchi Allenamento ({steps.length})
+                  <span className="icon-chip cyan">
+                    <Activity size={16} />
+                  </span>
+                  Blocchi Allenamento ({steps.length})
                 </h2>
-                <span style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>
-                  Totale distanza: <strong>{totalDistanceKm.toFixed(2)} km</strong>
+                <span className="badge">
+                  {totalDistanceKm.toFixed(2)} km
                 </span>
               </div>
+
+              <WorkoutProfileBar steps={steps} totalDistanceKm={totalDistanceKm} />
 
               <div className="step-list">
                 {steps.map((step, idx) => (
                   <div
                     key={step.id}
-                    className={`step-card ${step.targetType === 'hr_zone' ? 'hr' : ''}`}
+                    className={`step-card ${
+                      step.phaseType === 'warmup'
+                        ? 'warmup'
+                        : step.phaseType === 'cooldown'
+                          ? 'cooldown'
+                          : step.targetType === 'hr_zone'
+                            ? 'hr'
+                            : ''
+                    }`}
                   >
                     <div className="step-top">
                       <div className="row" style={{ alignItems: 'center', gap: 8 }}>
-                        <span style={{ color: 'var(--muted)', fontWeight: 700, fontSize: '0.82rem' }}>
-                          #{idx + 1}
-                        </span>
+                        <span className="step-index-pill">#{idx + 1}</span>
                         <input
                           className="input"
                           style={{ width: 160, padding: '5px 8px', fontWeight: 600 }}
@@ -1025,11 +1067,9 @@ export function App() {
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">
-                  {telemetry.connected ? (
-                    <BluetoothConnected size={18} color="#22c55e" />
-                  ) : (
-                    <Bluetooth size={18} color="#ff5722" />
-                  )}
+                  <span className={`icon-chip ${telemetry.connected ? 'green' : 'cyan'}`}>
+                    {telemetry.connected ? <BluetoothConnected size={16} /> : <Bluetooth size={16} />}
+                  </span>
                   Connessione Tapis Roulant (FTMS)
                 </h2>
               </div>
@@ -1126,15 +1166,30 @@ export function App() {
               </div>
             )}
 
-            {/* Current Step HUD */}
+            {/* Current Step Cockpit HUD */}
             {currentStep && (
-              <section className="card">
+              <section
+                className={`card cockpit-card ${
+                  currentStep.targetType === 'hr_zone' && telemetry.heartRateBpm > 0
+                    ? `state-${hrZoneBadgeClass}`
+                    : 'state-pace'
+                }`}
+              >
                 <div className="card-header">
                   <div>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                      BLOCCO {currentStepIdx + 1} DI {steps.length}
+                    <span
+                      style={{
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '0.72rem',
+                        color: 'var(--muted)',
+                        letterSpacing: '0.06em',
+                      }}
+                    >
+                      BLOCCO {currentStepIdx + 1} / {steps.length} ·{' '}
+                      {(telemetry.totalDistanceM / 1000).toFixed(2)} KM ·{' '}
+                      {formatDuration(telemetry.elapsedTimeS)}
                     </span>
-                    <h2 className="card-title" style={{ fontSize: '1.15rem', marginTop: 2 }}>
+                    <h2 className="card-title" style={{ fontSize: '1.22rem', marginTop: 3 }}>
                       {currentStep.label}
                     </h2>
                   </div>
@@ -1145,125 +1200,134 @@ export function App() {
                   >
                     {currentStep.targetType === 'pace'
                       ? `Ritmo ${formatPace(currentStep.targetMin)}–${formatPace(currentStep.targetMax)}`
-                      : `${currentStep.zoneName || 'Zona FC'} ${currentStep.targetMin}–${currentStep.targetMax} bpm`}
+                      : `${currentStep.zoneName || 'Zona FC'} · ${currentStep.targetMin}–${currentStep.targetMax}`}
                   </span>
                 </div>
 
-                <div className="progress-track" style={{ marginBottom: 8 }}>
-                  <div className="progress-fill" style={{ width: `${stepProgress.pct}%` }} />
-                </div>
+                <WorkoutTimelineStrip
+                  steps={steps}
+                  currentStepIdx={currentStepIdx}
+                  currentStepProgressPct={stepProgress.pct}
+                  nextStepLabel={nextStep?.label}
+                />
+
                 <div
                   className="row"
                   style={{
                     justifyContent: 'space-between',
-                    fontSize: '0.82rem',
+                    fontSize: '0.78rem',
                     color: 'var(--muted)',
-                    marginBottom: 14,
+                    marginBottom: 4,
                   }}
                 >
-                  <span>Rimanente blocco: <strong style={{ color: 'var(--text)' }}>{stepProgress.remainingLabel}</strong></span>
-                  <span>Totale: <strong>{(telemetry.totalDistanceM / 1000).toFixed(2)} km</strong> · {formatDuration(telemetry.elapsedTimeS)}</span>
+                  <span>
+                    Rimanente blocco:{' '}
+                    <strong style={{ color: 'var(--text)', fontFamily: 'var(--font-mono)' }}>
+                      {stepProgress.remainingLabel}
+                    </strong>
+                  </span>
+                  <span style={{ fontFamily: 'var(--font-mono)' }}>
+                    {Math.round(stepProgress.pct)}%
+                  </span>
                 </div>
 
-                <div className="hud-grid-3">
-                  <div className="metric-box">
-                    <span className="metric-label">
-                      <Heart size={14} color="#f43f5e" /> Frequenza Cardiaca
-                    </span>
-                    <span className="metric-value">
-                      {telemetry.heartRateBpm > 0 ? telemetry.heartRateBpm : '--'}
-                      <span style={{ fontSize: '0.85rem', fontWeight: 500, marginLeft: 4 }}>bpm</span>
-                    </span>
-                    <span className="metric-sub">
-                      {workoutActive && telemetry.heartRateBpm > 0
-                        ? `Trend: ${hrTrendBpmPer10s >= 0 ? '↗ +' : '↘ '}${hrTrendBpmPer10s.toFixed(1)} /10s`
-                        : currentStep.targetType === 'hr_zone'
-                          ? `Target ${currentStep.targetMin}–${currentStep.targetMax}`
-                          : 'Monitoraggio attivo'}
-                    </span>
+                <LiveHrGauge
+                  step={currentStep}
+                  heartRateBpm={telemetry.heartRateBpm}
+                  speedKmh={telemetry.speedKmh}
+                  hrTrendBpmPer10s={hrTrendBpmPer10s}
+                  hrZoneBadgeClass={hrZoneBadgeClass}
+                  stepProgressPct={stepProgress.pct}
+                  remainingLabel={stepProgress.remainingLabel}
+                  workoutActive={workoutActive}
+                />
+
+                <div className="cockpit-tiles">
+                  <div className="control-tile">
+                    <div className="tile-head">
+                      <span className="tile-label">
+                        <Activity size={13} color="#00e5ff" /> Velocità &amp; Ritmo
+                      </span>
+                      <span className="tile-meta">
+                        {telemetry.speedKmh > 0.5
+                          ? `${formatPace(3600 / telemetry.speedKmh)} /km`
+                          : "--'--\" /km"}
+                      </span>
+                    </div>
+                    <div className="tile-main-row">
+                      <div className="tile-value">
+                        {telemetry.speedKmh.toFixed(1)}
+                        <span>km/h</span>
+                      </div>
+                      <div className="tile-meta">
+                        Target {commandedSpeedKmh > 0 ? `${commandedSpeedKmh.toFixed(1)}` : '--'}
+                      </div>
+                    </div>
+                    <div className="tile-stepper">
+                      <button
+                        className="stepper-btn"
+                        disabled={!telemetry.connected}
+                        onClick={() =>
+                          void sendSpeedCommand(
+                            (commandedSpeedKmh || telemetry.speedKmh || 9.5) - 0.2,
+                          )
+                        }
+                      >
+                        -0.2 km/h
+                      </button>
+                      <button
+                        className="stepper-btn"
+                        disabled={!telemetry.connected}
+                        onClick={() =>
+                          void sendSpeedCommand(
+                            (commandedSpeedKmh || telemetry.speedKmh || 9.5) + 0.2,
+                          )
+                        }
+                      >
+                        +0.2 km/h
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="metric-box">
-                    <span className="metric-label">
-                      <Activity size={14} color="#ff5722" /> Velocità
-                    </span>
-                    <span className="metric-value">
-                      {telemetry.speedKmh.toFixed(1)}
-                      <span style={{ fontSize: '0.85rem', fontWeight: 500, marginLeft: 4 }}>km/h</span>
-                    </span>
-                    <span className="metric-sub">
-                      Target: {commandedSpeedKmh > 0 ? `${commandedSpeedKmh.toFixed(1)} km/h` : '--'}
-                    </span>
-                  </div>
-
-                  <div className="metric-box">
-                    <span className="metric-label">
-                      <Mountain size={14} color="#fb923c" /> Pendenza
-                    </span>
-                    <span className="metric-value">
-                      {telemetry.inclinationPct.toFixed(1)}
-                      <span style={{ fontSize: '0.85rem', fontWeight: 500, marginLeft: 4 }}>%</span>
-                    </span>
-                    <span className="metric-sub">
-                      Target: {commandedInclinePct.toFixed(1)}%
-                    </span>
+                  <div className="control-tile">
+                    <div className="tile-head">
+                      <span className="tile-label">
+                        <Mountain size={13} color="#ff9f1c" /> Pendenza
+                      </span>
+                      <span className="tile-meta">Target {commandedInclinePct.toFixed(1)}%</span>
+                    </div>
+                    <div className="tile-main-row">
+                      <div className="tile-value">
+                        {telemetry.inclinationPct.toFixed(1)}
+                        <span>%</span>
+                      </div>
+                      <InclineRampGraphic inclinePct={telemetry.inclinationPct} />
+                    </div>
+                    <div className="tile-stepper">
+                      <button
+                        className="stepper-btn"
+                        disabled={!telemetry.connected}
+                        onClick={() => void sendInclineCommand(commandedInclinePct - 0.5)}
+                      >
+                        -0.5%
+                      </button>
+                      <button
+                        className="stepper-btn"
+                        disabled={!telemetry.connected}
+                        onClick={() => void sendInclineCommand(commandedInclinePct + 0.5)}
+                      >
+                        +0.5%
+                      </button>
+                    </div>
                   </div>
                 </div>
 
                 {currentStep.targetType === 'hr_zone' && (
                   <div className={`hr-status-pill ${hrZoneBadgeClass}`} style={{ marginTop: 12 }}>
                     <span>{hrStatusMsg}</span>
-                    {workoutActive && <span>Check: {hrCountdownSec}s</span>}
+                    {workoutActive && <span className="countdown-pill">Check {hrCountdownSec}s</span>}
                   </div>
                 )}
-
-                {/* Manual override + transport controls */}
-                <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
-                  <div className="row" style={{ gap: 6 }}>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      disabled={!telemetry.connected}
-                      onClick={() =>
-                        void sendSpeedCommand(
-                          (commandedSpeedKmh || telemetry.speedKmh || 9.5) - 0.2,
-                        )
-                      }
-                    >
-                      -0.2 km/h
-                    </button>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      disabled={!telemetry.connected}
-                      onClick={() =>
-                        void sendSpeedCommand(
-                          (commandedSpeedKmh || telemetry.speedKmh || 9.5) + 0.2,
-                        )
-                      }
-                    >
-                      +0.2 km/h
-                    </button>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      disabled={!telemetry.connected}
-                      onClick={() => void sendInclineCommand(commandedInclinePct - 0.5)}
-                    >
-                      -0.5%
-                    </button>
-                    <button
-                      className="btn btn-secondary btn-sm"
-                      disabled={!telemetry.connected}
-                      onClick={() => void sendInclineCommand(commandedInclinePct + 0.5)}
-                    >
-                      +0.5%
-                    </button>
-                  </div>
-
-                  {nextStep && (
-                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)', alignSelf: 'center' }}>
-                      Poi: <strong>{nextStep.label}</strong>
-                    </span>
-                  )}
-                </div>
 
                 <div className="row" style={{ marginTop: 14 }}>
                   {!workoutActive ? (
@@ -1311,7 +1375,13 @@ export function App() {
             {/* Live Logs */}
             <section className="card">
               <div className="card-header">
-                <h2 className="card-title">Log Bluetooth &amp; Motore</h2>
+                <h2 className="card-title">
+                  <span className="icon-chip cyan">
+                    <Zap size={15} />
+                  </span>
+                  Log Bluetooth &amp; Motore
+                  <span className="badge">{logs.length}</span>
+                </h2>
                 <button className="btn btn-secondary btn-sm" onClick={() => setLogs([])}>
                   Pulisci
                 </button>
@@ -1352,7 +1422,10 @@ export function App() {
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">
-                  <Sparkles size={18} color="#ff5722" /> Vision AI (Lettura Screenshot)
+                  <span className="icon-chip">
+                    <Sparkles size={16} />
+                  </span>
+                  Vision AI (Lettura Screenshot)
                 </h2>
                 {aiSettings.provider === 'gemini' && (
                   <a
@@ -1456,7 +1529,10 @@ export function App() {
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">
-                  <Volume2 size={18} color="#22c55e" /> Voce &amp; Audio (ElevenLabs + Cache)
+                  <span className="icon-chip green">
+                    <Volume2 size={16} />
+                  </span>
+                  Voce &amp; Audio (ElevenLabs + Cache)
                 </h2>
                 <a
                   href="https://elevenlabs.io/app/settings/api-keys"
@@ -1792,7 +1868,10 @@ export function App() {
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">
-                  <AlertTriangle size={18} color="#eab308" /> Sicurezza &amp; Controllo PD Cardio
+                  <span className="icon-chip amber">
+                    <AlertTriangle size={16} />
+                  </span>
+                  Sicurezza &amp; Controllo PD Cardio
                 </h2>
                 <button
                   className="btn btn-secondary btn-sm"
@@ -1993,7 +2072,10 @@ export function App() {
             <section className="card">
               <div className="card-header">
                 <h2 className="card-title">
-                  <Lock size={18} color="#ff5722" /> Accesso Privato &amp; Sessione
+                  <span className="icon-chip rose">
+                    <Lock size={16} />
+                  </span>
+                  Accesso Privato &amp; Sessione
                 </h2>
               </div>
               <p style={{ fontSize: '0.84rem', color: 'var(--muted)', marginBottom: 12 }}>

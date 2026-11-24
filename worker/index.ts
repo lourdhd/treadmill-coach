@@ -117,7 +117,10 @@ function renderLoginPage(errorMsg?: string): string {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#0b0f17" />
+  <meta name="theme-color" content="#06080d" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600&family=Plus+Jakarta+Sans:wght@400;600;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet" />
   <title>Treadmill Coach FTMS — Accesso Privato</title>
   <style>
     :root { color-scheme: dark; }
@@ -128,91 +131,115 @@ function renderLoginPage(errorMsg?: string): string {
       display: grid;
       place-items: center;
       padding: 20px;
-      background: radial-gradient(circle at top, #172033 0%, #0b0f17 65%);
+      background-color: #06080d;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 20% 0%, rgba(255, 77, 46, 0.18), transparent 60%),
+        radial-gradient(ellipse 70% 45% at 85% 10%, rgba(0, 229, 255, 0.12), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 50% 100%, rgba(200, 255, 0, 0.08), transparent 60%);
       color: #f8fafc;
-      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, Segoe UI, sans-serif;
     }
     .card {
       width: 100%;
-      max-width: 390px;
-      background: #111827;
-      border: 1px solid #1f2937;
-      border-radius: 16px;
-      padding: 26px 22px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      max-width: 400px;
+      background: linear-gradient(180deg, rgba(20, 26, 39, 0.92) 0%, rgba(11, 15, 24, 0.96) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 22px;
+      padding: 28px 24px;
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.08),
+        0 24px 60px rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(18px);
     }
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
+      gap: 7px;
+      font-family: 'JetBrains Mono', ui-monospace, monospace;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
       text-transform: uppercase;
-      color: #ff8a65;
-      background: rgba(255, 87, 34, 0.12);
-      border: 1px solid rgba(255, 87, 34, 0.35);
+      color: #c8ff00;
+      background: rgba(200, 255, 0, 0.1);
+      border: 1px solid rgba(200, 255, 0, 0.35);
       padding: 5px 10px;
       border-radius: 999px;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #c8ff00;
+      box-shadow: 0 0 8px rgba(200, 255, 0, 0.9);
     }
     h1 {
+      font-family: 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif;
       margin: 0 0 6px;
-      font-size: 1.32rem;
-      line-height: 1.25;
+      font-size: 1.42rem;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
     }
     p.sub {
-      margin: 0 0 18px;
+      margin: 0 0 20px;
       color: #94a3b8;
-      font-size: 0.9rem;
-      line-height: 1.45;
+      font-size: 0.88rem;
+      line-height: 1.48;
     }
     label {
       display: block;
-      font-size: 0.82rem;
-      font-weight: 600;
-      color: #cbd5e1;
-      margin-bottom: 6px;
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #94a3b8;
+      margin-bottom: 7px;
     }
     input[type="password"] {
       width: 100%;
-      padding: 12px 13px;
-      border-radius: 10px;
-      border: 1px solid #334155;
-      background: #0b0f17;
+      padding: 13px 14px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: #070a10;
       color: #f8fafc;
       font-size: 1rem;
       outline: none;
+      transition: border-color 0.16s, box-shadow 0.16s;
     }
     input[type="password"]:focus {
-      border-color: #ff5722;
-      box-shadow: 0 0 0 3px rgba(255, 87, 34, 0.22);
+      border-color: #ff4d2e;
+      box-shadow: 0 0 0 3px rgba(255, 77, 46, 0.22);
     }
     button {
       width: 100%;
-      margin-top: 14px;
-      padding: 12px 16px;
-      border: 0;
-      border-radius: 10px;
-      background: #ff5722;
+      margin-top: 15px;
+      padding: 13px 16px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 13px;
+      background: linear-gradient(135deg, #ff4d2e 0%, #ff7a18 100%);
       color: #fff;
-      font-size: 0.98rem;
+      font-family: inherit;
+      font-size: 0.96rem;
       font-weight: 700;
       cursor: pointer;
+      box-shadow: 0 8px 24px rgba(255, 77, 46, 0.35);
+      transition: filter 0.16s, transform 0.08s;
     }
-    button:hover { background: #f4511e; }
+    button:hover { filter: brightness(1.08); }
+    button:active { transform: scale(0.98); }
     .err {
       margin-bottom: 14px;
       padding: 10px 12px;
-      border-radius: 10px;
-      background: rgba(239, 68, 68, 0.14);
-      border: 1px solid rgba(239, 68, 68, 0.45);
-      color: #fecaca;
-      font-size: 0.88rem;
+      border-radius: 11px;
+      background: rgba(255, 46, 99, 0.14);
+      border: 1px solid rgba(255, 46, 99, 0.45);
+      color: #fda4af;
+      font-size: 0.86rem;
     }
     .note {
-      margin-top: 14px;
-      font-size: 0.78rem;
+      margin-top: 16px;
+      font-size: 0.76rem;
       color: #64748b;
       text-align: center;
     }
@@ -220,9 +247,9 @@ function renderLoginPage(errorMsg?: string): string {
 </head>
 <body>
   <main class="card">
-    <div class="badge">Area Privata</div>
+    <div class="badge"><span class="dot"></span> Accesso Privato</div>
     <h1>Treadmill Coach FTMS</h1>
-    <p class="sub">Inserisci la tua password personale per accedere al pannello di allenamento.</p>
+    <p class="sub">Inserisci la tua password personale per sbloccare il pannello Adidas T24c.</p>
     ${errorBlock}
     <form method="POST" action="${LOGIN_PATH}">
       <label for="password">Password</label>
@@ -237,7 +264,7 @@ function renderLoginPage(errorMsg?: string): string {
       />
       <button type="submit">Accedi</button>
     </form>
-    <p class="note">Sessione salvata per 30 giorni su questo dispositivo.</p>
+    <p class="note">Sessione cifrata salvata per 30 giorni su questo dispositivo.</p>
   </main>
 </body>
 </html>`;
