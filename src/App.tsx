@@ -1382,9 +1382,26 @@ export function App() {
                   Log Bluetooth &amp; Motore
                   <span className="badge">{logs.length}</span>
                 </h2>
-                <button className="btn btn-secondary btn-sm" onClick={() => setLogs([])}>
-                  Pulisci
-                </button>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={logs.length === 0}
+                    onClick={() => {
+                      const text = logs
+                        .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`)
+                        .join('\n');
+                      navigator.clipboard
+                        ?.writeText(text)
+                        .then(() => addLog('Log copiati negli appunti.', 'info'))
+                        .catch(() => addLog('Impossibile copiare automaticamente i log.', 'warn'));
+                    }}
+                  >
+                    Copia log
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setLogs([])}>
+                    Pulisci
+                  </button>
+                </div>
               </div>
               <div className="log-box">
                 {logs.length === 0 ? (

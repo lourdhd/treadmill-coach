@@ -13,12 +13,57 @@ const HEART_RATE_MEASUREMENT_UUID = 0x2a37;
 export type LogCallback = (message: string, level?: 'info' | 'warn' | 'error' | 'ble') => void;
 export type TelemetryCallback = (partial: Partial<TreadmillTelemetry>) => void;
 
+interface TreadmillDataLayout {
+  paceBytes: number;
+  energyBytes: number;
+}
+
+function expectedTreadmillDataLength(
+  flags: number,
+  paceBytes: number,
+  energyBytes: number,
+): number {
+  let len = 2;
+  if ((flags & 0x0001) === 0) len += 2;
+  if ((flags & 0x0002) !== 0) len += 2;
+  if ((flags & 0x0004) !== 0) len += 3;
+  if ((flags & 0x0008) !== 0) len += 4;
+  if ((flags & 0x0010) !== 0) len += 4;
+  if ((flags & 0x0020) !== 0) len += paceBytes;
+  if ((flags & 0x0040) !== 0) len += paceBytes;
+  if ((flags & 0x0080) !== 0) len += energyBytes;
+  if ((flags & 0x0100) !== 0) len += 1;
+  if ((flags & 0x0200) !== 0) len += 1;
+  if ((flags & 0x0400) !== 0) len += 2;
+  if ((flags & 0x0800) !== 0) len += 2;
+  if ((flags & 0x1000) !== 0) len += 4;
+  return len;
+}
+
+function resolveTreadmillDataLayout(flags: number, byteLength: number): TreadmillDataLayout {
+  const candidates: TreadmillDataLayout[] = [
+    { paceBytes: 1, energyBytes: 5 },
+    { paceBytes: 2, energyBytes: 5 },
+    { paceBytes: 1, energyBytes: 2 },
+    { paceBytes: 2, energyBytes: 2 },
+  ];
+  for (const candidate of candidates) {
+    if (expectedTreadmillDataLength(flags, candidate.paceBytes, candidate.energyBytes) === byteLength) {
+      return candidate;
+    }
+  }
+  return candidates[0];
+}
+
 export class FtmsTreadmillClient {
   private device: BluetoothDevice | null = null;
   private server: BluetoothRemoteGATTServer | null = null;
   private controlPoint: BluetoothRemoteGATTCharacteristic | null = null;
   private hrDevice: BluetoothDevice | null = null;
   private hasControl = false;
+  private directHrConnected = false;
+  private loggedPacketSignatures = new Set<string>();
+  private loggedZeroHrOnce = false;
   private commandQueue: Promise<void> = Promise.resolve();
 
   private onTelemetry: TelemetryCallback;
@@ -46,11 +91,26 @@ export class FtmsTreadmillClient {
     });
 
     this.device = device;
+    this.loggedPacketSignatures.clear();
+    this.loggedZeroHrOnce = false;
     device.addEventListener('gattserverdisconnected', this.handleDisconnect);
 
     this.onLog(`Connessione GATT a ${device.name || 'Tapis FTMS'}...`, 'ble');
     const server = await device.gatt!.connect();
     this.server = server;
+
+    try {
+      const gattWithList = server as BluetoothRemoteGATTServer & {
+        getPrimaryServices?: () => Promise<Array<{ uuid: string }>>;
+      };
+      if (typeof gattWithList.getPrimaryServices === 'function') {
+        const services = await gattWithList.getPrimaryServices();
+        const uuids = services.map((s) => s.uuid).join(', ');
+        this.onLog(`Servizi BLE rilevati: ${uuids}`, 'ble');
+      }
+    } catch {
+      // Some platforms restrict listing all services unless declared
+    }
 
     const ftmsService = await server.getPrimaryService(FTMS_SERVICE_UUID);
 
@@ -80,6 +140,20 @@ export class FtmsTreadmillClient {
       // Optional characteristic on some treadmills
     }
 
+    // 4. Subscribe to integrated Heart Rate Service (0x180D -> 0x2A37) if exposed by treadmill
+    try {
+      const hrService = await server.getPrimaryService(HEART_RATE_SERVICE_UUID);
+      const hrChar = await hrService.getCharacteristic(HEART_RATE_MEASUREMENT_UUID);
+      hrChar.addEventListener('characteristicvaluechanged', this.handleDirectHeartRate);
+      await hrChar.startNotifications();
+      this.onLog('Servizio Cardio integrato nel tapis (0x180D/0x2A37) attivo!', 'ble');
+    } catch {
+      this.onLog(
+        'Nessun servizio 0x180D integrato sul tapis (uso FTMS 0x2ACD o fascia diretta)',
+        'info',
+      );
+    }
+
     this.onTelemetry({
       connected: true,
       deviceName: device.name || 'Adidas T24c (FTMS)',
@@ -104,6 +178,7 @@ export class FtmsTreadmillClient {
     const hrChar = await hrService.getCharacteristic(HEART_RATE_MEASUREMENT_UUID);
     hrChar.addEventListener('characteristicvaluechanged', this.handleDirectHeartRate);
     await hrChar.startNotifications();
+    this.directHrConnected = true;
     this.onLog(`Fascia cardio diretta connessa: ${hrDevice.name || 'HR Strap'}`, 'ble');
   }
 
@@ -115,6 +190,9 @@ export class FtmsTreadmillClient {
       this.hrDevice.gatt.disconnect();
     }
     this.hasControl = false;
+    this.directHrConnected = false;
+    this.loggedPacketSignatures.clear();
+    this.loggedZeroHrOnce = false;
     this.controlPoint = null;
     this.onTelemetry({
       connected: false,
@@ -126,6 +204,9 @@ export class FtmsTreadmillClient {
 
   private handleDisconnect = (): void => {
     this.hasControl = false;
+    this.directHrConnected = false;
+    this.loggedPacketSignatures.clear();
+    this.loggedZeroHrOnce = false;
     this.controlPoint = null;
     this.onTelemetry({
       connected: false,
@@ -145,6 +226,7 @@ export class FtmsTreadmillClient {
     if (!data || data.byteLength < 2) return;
 
     const flags = data.getUint16(0, true);
+    const { paceBytes, energyBytes } = resolveTreadmillDataLayout(flags, data.byteLength);
     let offset = 2;
 
     const update: Partial<TreadmillTelemetry> = {};
@@ -184,26 +266,34 @@ export class FtmsTreadmillClient {
       offset += 4;
     }
 
-    // Bit 5: Instantaneous Pace present (uint8)
-    if ((flags & 0x0020) !== 0 && offset + 1 <= data.byteLength) {
-      offset += 1;
+    // Bit 5: Instantaneous Pace present (1 or 2 bytes depending on vendor FTMS firmware)
+    if ((flags & 0x0020) !== 0 && offset + paceBytes <= data.byteLength) {
+      offset += paceBytes;
     }
 
-    // Bit 6: Average Pace present (uint8)
-    if ((flags & 0x0040) !== 0 && offset + 1 <= data.byteLength) {
-      offset += 1;
+    // Bit 6: Average Pace present (1 or 2 bytes depending on vendor FTMS firmware)
+    if ((flags & 0x0040) !== 0 && offset + paceBytes <= data.byteLength) {
+      offset += paceBytes;
     }
 
-    // Bit 7: Expended Energy present (uint16 total, uint16 /hr, uint8 /min)
-    if ((flags & 0x0080) !== 0 && offset + 5 <= data.byteLength) {
-      offset += 5;
+    // Bit 7: Expended Energy present (5 bytes standard or 2 bytes uint16-only vendor variant)
+    if ((flags & 0x0080) !== 0 && offset + energyBytes <= data.byteLength) {
+      offset += energyBytes;
     }
 
     // Bit 8: Heart Rate present (uint8, bpm)
-    if ((flags & 0x0100) !== 0 && offset + 1 <= data.byteLength) {
-      const hr = data.getUint8(offset);
-      if (hr > 0 && hr < 240) {
-        update.heartRateBpm = hr;
+    const hasHrBit = (flags & 0x0100) !== 0;
+    let rawHr: number | undefined;
+    if (hasHrBit && offset + 1 <= data.byteLength) {
+      rawHr = data.getUint8(offset);
+      if (rawHr > 0 && rawHr < 240) {
+        update.heartRateBpm = rawHr;
+      } else if (rawHr === 0 && !this.loggedZeroHrOnce && !this.directHrConnected) {
+        this.loggedZeroHrOnce = true;
+        this.onLog(
+          'Tapis invia bit cardio (Bit 8=1) ma valore 0 bpm: verifica che i battiti appaiano sul display del tapis o usa "Collega Fascia BLE diretta".',
+          'warn',
+        );
       }
       offset += 1;
     }
@@ -217,6 +307,19 @@ export class FtmsTreadmillClient {
     if ((flags & 0x0400) !== 0 && offset + 2 <= data.byteLength) {
       update.elapsedTimeS = data.getUint16(offset, true);
       offset += 2;
+    }
+
+    const sig = `${flags}-${data.byteLength}`;
+    if (!this.loggedPacketSignatures.has(sig)) {
+      this.loggedPacketSignatures.add(sig);
+      const hexBytes = Array.from(
+        new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+        (b) => b.toString(16).padStart(2, '0'),
+      ).join(' ');
+      this.onLog(
+        `0x2ACD rx: flags=0x${flags.toString(16).padStart(4, '0')} len=${data.byteLength} hex=${hexBytes} (HR_bit=${hasHrBit ? '1' : '0'}${hasHrBit ? `, rawHR=${rawHr ?? '?'}` : ''}, layout=p${paceBytes}/e${energyBytes})`,
+        'ble',
+      );
     }
 
     if (Object.keys(update).length > 0) {
