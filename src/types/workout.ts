@@ -150,3 +150,48 @@ export interface WorkoutSimulationResult {
   points: SimulationPoint[];
   summary: SimulationSummary;
 }
+
+export interface LiveTelemetryPoint {
+  timeSec: number;
+  distanceM: number;
+  heartRateBpm: number;
+  speedKmh: number;
+  inclinePct: number;
+  stepIdx: number;
+  stepLabel: string;
+  targetType: TargetType;
+  targetMin: number;
+  targetMax: number;
+}
+
+export interface CoachAiAnalysis {
+  analyzedAt: string;
+  provider: 'gemini' | 'openai';
+  model: string;
+  score: number;
+  headline: string;
+  summary: string;
+  hrZoneAnalysis: string;
+  paceInclineAnalysis: string;
+  tips: string[];
+}
+
+export interface WorkoutSessionRecord {
+  id: string;
+  startedAt: string;
+  endedAt: string;
+  deviceName: string;
+  source: 'ftms' | 'simulator';
+  completed: boolean;
+  durationSec: number;
+  distanceKm: number;
+  avgHrBpm: number;
+  maxHrBpm: number;
+  avgSpeedKmh: number;
+  maxSpeedKmh: number;
+  maxInclinePct: number;
+  hrTimeInZonePct: number;
+  steps: WorkoutStep[];
+  samples: LiveTelemetryPoint[];
+  aiAnalysis?: CoachAiAnalysis;
+}

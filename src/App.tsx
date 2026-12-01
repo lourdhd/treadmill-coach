@@ -6,7 +6,9 @@ import {
   ArrowUp,
   Bluetooth,
   BluetoothConnected,
+  Bot,
   CheckCircle2,
+  Download,
   Heart,
   ImagePlus,
   Lock,
@@ -28,13 +30,16 @@ import {
 } from 'lucide-react';
 import type {
   AiSettings,
+  CoachAiAnalysis,
   ElevenLabsVoiceOption,
   HrSample,
+  LiveTelemetryPoint,
   LogEntry,
   SafetySettings,
   TreadmillTelemetry,
   TtsSettings,
   TtsUsageStats,
+  WorkoutSessionRecord,
   WorkoutStep,
   ZoneKey,
 } from './types/workout';
@@ -74,13 +79,23 @@ import {
 } from './services/ttsService';
 import { SimulationView } from './components/SimulationView';
 import {
+  AmbientHaloCanvas,
   InclineRampGraphic,
   LiveHrGauge,
+  LiveTelemetryChart,
   WorkoutProfileBar,
   WorkoutTimelineStrip,
+  type VisualAuraState,
 } from './components/LiveVisuals';
+import { CoachStudioView } from './components/CoachStudioView';
+import {
+  buildSessionRecord,
+  createSessionFromSimulation,
+  loadWorkoutHistory,
+  saveWorkoutHistory,
+} from './services/coachAnalyzer';
 
-type Tab = 'workout' | 'run' | 'simulation' | 'settings';
+type Tab = 'workout' | 'run' | 'simulation' | 'coach' | 'settings';
 
 const DEFAULT_SAFETY: SafetySettings = {
   minSpeedKmh: 4.5,
@@ -186,6 +201,11 @@ export function App() {
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [simTimeScale, setSimTimeScale] = useState<number>(1);
+  const [liveSamples, setLiveSamples] = useState<LiveTelemetryPoint[]>([]);
+  const [workoutHistory, setWorkoutHistory] = useState<WorkoutSessionRecord[]>(() =>
+    loadWorkoutHistory(),
+  );
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   // Workout execution state
   const [workoutActive, setWorkoutActive] = useState(false);
@@ -205,6 +225,8 @@ export function App() {
   const stableZoneTicksRef = useRef<number>(0);
   const workoutElapsedSecRef = useRef<number>(0);
   const lastResumeWorkoutSecRef = useRef<number | null>(null);
+  const liveSamplesRef = useRef<LiveTelemetryPoint[]>([]);
+  const sessionStartedAtRef = useRef<string>(new Date().toISOString());
 
   const addLog = useCallback(
     (message: string, level: LogEntry['level'] = 'info') => {
@@ -247,6 +269,10 @@ export function App() {
   useEffect(() => {
     localStorage.setItem('tc_tts_settings_v1', JSON.stringify(ttsSettings));
   }, [ttsSettings]);
+
+  useEffect(() => {
+    saveWorkoutHistory(workoutHistory);
+  }, [workoutHistory]);
 
   const refreshTtsStats = useCallback(async () => {
     setTtsUsage(getTtsUsage());
@@ -391,6 +417,9 @@ export function App() {
     workoutElapsedSecRef.current = 0;
     hrSamplesRef.current =
       telemetry.heartRateBpm > 0 ? [{ timeSec: 0, bpm: telemetry.heartRateBpm }] : [];
+    liveSamplesRef.current = [];
+    setLiveSamples([]);
+    sessionStartedAtRef.current = new Date().toISOString();
     learnedZoneSpeedsRef.current = {};
     stableZoneTicksRef.current = 0;
     lastResumeWorkoutSecRef.current = null;
@@ -428,8 +457,31 @@ export function App() {
     }
   };
 
+  const finalizeAndSaveSession = useCallback(
+    (completed: boolean) => {
+      const recorded = liveSamplesRef.current;
+      if (recorded.length < 2) return;
+      const record = buildSessionRecord({
+        startedAt: sessionStartedAtRef.current,
+        deviceName: telemetry.deviceName || 'Adidas T24c',
+        source: telemetry.source === 'simulator' ? 'simulator' : 'ftms',
+        completed,
+        steps,
+        samples: recorded,
+      });
+      setWorkoutHistory((prev) => [record, ...prev].slice(0, 15));
+      setSelectedSessionId(record.id);
+      addLog(
+        `Sessione salvata (${record.distanceKm.toFixed(2)} km, ${record.avgHrBpm || '--'} bpm)`,
+        'info',
+      );
+    },
+    [addLog, steps, telemetry.deviceName, telemetry.source],
+  );
+
   const stopWorkout = async () => {
     setWorkoutActive(false);
+    finalizeAndSaveSession(false);
     await sendInclineCommand(safety.baseInclinePct);
     await sendStopCommand();
     playTransitionBeep(440, 250);
@@ -447,6 +499,7 @@ export function App() {
       if (nextIdx >= steps.length) {
         setWorkoutActive(false);
         setWorkoutCompleted(true);
+        finalizeAndSaveSession(true);
         await sendInclineCommand(safety.baseInclinePct);
         await sendStopCommand();
         playTransitionBeep(1046, 300);
@@ -479,6 +532,7 @@ export function App() {
     [
       addLog,
       applyStepTarget,
+      finalizeAndSaveSession,
       refreshTtsStats,
       safety.baseInclinePct,
       safety.voiceFeedback,
@@ -557,6 +611,23 @@ export function App() {
           samples.push({ timeSec: tSec, bpm: t.heartRateBpm });
           if (samples.length > 40) samples.shift();
         }
+      }
+
+      if (step) {
+        const pt: LiveTelemetryPoint = {
+          timeSec: t.source === 'simulator' ? t.elapsedTimeS : workoutElapsedSecRef.current,
+          distanceM: t.totalDistanceM,
+          heartRateBpm: t.heartRateBpm,
+          speedKmh: t.speedKmh,
+          inclinePct: t.inclinationPct,
+          stepIdx: currentStepIdx,
+          stepLabel: step.label,
+          targetType: step.targetType,
+          targetMin: step.targetMin,
+          targetMax: step.targetMax,
+        };
+        liveSamplesRef.current = [...liveSamplesRef.current, pt];
+        setLiveSamples(liveSamplesRef.current);
       }
 
       if (!step || step.targetType !== 'hr_zone') return;
@@ -728,48 +799,61 @@ export function App() {
     }));
   };
 
+  const ambientVisualState: VisualAuraState =
+    tab === 'run' && workoutCompleted
+      ? 'in-zone'
+      : tab === 'run' && currentStep?.targetType === 'hr_zone' && telemetry.heartRateBpm > 0
+        ? hrZoneBadgeClass
+        : 'pace';
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-emblem" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-              <path
-                d="M3 13h3.2l2.3-6.5L12.1 18l2.6-7.2 1.8 2.2H21"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
-          <div className="brand-text">
-            <h1>
-              Treadmill Coach
-              <span className={`status-chip ${telemetry.connected ? 'live' : ''}`}>
-                {telemetry.connected
-                  ? telemetry.source === 'simulator'
-                    ? 'SIMULATORE'
-                    : 'LIVE FTMS'
-                  : 'STANDBY'}
-              </span>
-            </h1>
-            <div className="brand-sub">
-              <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
-              <span>
-                {telemetry.connected
-                  ? `${telemetry.deviceName} · ${telemetry.status.toUpperCase()}`
-                  : 'Adidas T24c · Pronto per connessione'}
-              </span>
+    <>
+      <AmbientHaloCanvas
+        visualState={ambientVisualState}
+        heartRateBpm={telemetry.heartRateBpm}
+        active={tab === 'run' && telemetry.connected}
+      />
+      <div className={`app-shell aura-${ambientVisualState}`}>
+        <header className="topbar">
+          <div className="brand">
+            <div className="brand-emblem" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M3 13h3.2l2.3-6.5L12.1 18l2.6-7.2 1.8 2.2H21"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+            <div className="brand-text">
+              <h1>
+                Treadmill Coach
+                <span className={`status-chip ${telemetry.connected ? 'live' : ''}`}>
+                  {telemetry.connected
+                    ? telemetry.source === 'simulator'
+                      ? 'SIM'
+                      : 'LIVE'
+                    : 'STANDBY'}
+                </span>
+              </h1>
+              <div className="brand-sub">
+                <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
+                <span>
+                  {telemetry.connected
+                    ? `${telemetry.deviceName} · ${telemetry.status.toUpperCase()}`
+                    : 'Adidas T24c · Pronto'}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
-        {tab !== 'run' && (
-          <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
-            <Play size={14} /> Corsa Live
-          </button>
-        )}
-      </header>
+          {tab !== 'run' && (
+            <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
+              <Play size={13} /> Corsa
+            </button>
+          )}
+        </header>
 
       <main className="main-content">
         {/* TAB 1: WORKOUT SETUP & SCREENSHOT PARSER */}
@@ -1064,38 +1148,42 @@ export function App() {
         {/* TAB 2: LIVE RUNNER HUD */}
         {tab === 'run' && (
           <>
-            <section className="card">
-              <div className="card-header">
-                <h2 className="card-title">
-                  <span className={`icon-chip ${telemetry.connected ? 'green' : 'cyan'}`}>
-                    {telemetry.connected ? <BluetoothConnected size={16} /> : <Bluetooth size={16} />}
-                  </span>
-                  Connessione Tapis Roulant (FTMS)
-                </h2>
+            <div className="connection-strip">
+              <div className="connection-strip-left">
+                {telemetry.connected ? (
+                  <BluetoothConnected size={16} color="#10e17d" />
+                ) : (
+                  <Bluetooth size={16} color="#38bdf8" />
+                )}
+                <span>
+                  {telemetry.connected
+                    ? `${telemetry.deviceName} (${telemetry.source.toUpperCase()})`
+                    : 'Connessione FTMS'}
+                </span>
               </div>
 
-              <div className="row" style={{ alignItems: 'center' }}>
+              <div className="row" style={{ gap: 6, alignItems: 'center' }}>
                 {!telemetry.connected ? (
                   <>
                     <button
-                      className="btn btn-primary"
+                      className="btn btn-primary btn-sm"
                       onClick={() =>
                         ftmsRef.current?.connectTreadmill().catch((e) => {
                           addLog((e as Error).message, 'error');
                         })
                       }
                     >
-                      <Bluetooth size={16} /> Connetti Adidas T24c
+                      <Bluetooth size={14} /> Connetti T24c
                     </button>
                     <button
-                      className="btn btn-secondary"
+                      className="btn btn-secondary btn-sm"
                       onClick={() => {
                         setSimTimeScale(1);
                         simRef.current?.setTimeScale(1);
                         simRef.current?.connect();
                       }}
                     >
-                      <Zap size={16} /> Avvia Simulatore
+                      <Zap size={14} /> Simulatore
                     </button>
                   </>
                 ) : (
@@ -1109,12 +1197,11 @@ export function App() {
                           })
                         }
                       >
-                        <Heart size={14} /> Collega Fascia BLE diretta (opz.)
+                        <Heart size={13} /> Fascia BLE
                       </button>
                     )}
                     {telemetry.source === 'simulator' && (
                       <div className="row" style={{ gap: 4, alignItems: 'center' }}>
-                        <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>Tempo:</span>
                         {[1, 5, 10].map((s) => (
                           <button
                             key={s}
@@ -1142,27 +1229,33 @@ export function App() {
                   </>
                 )}
               </div>
+            </div>
 
-              {!ftmsRef.current?.isSupported() && (
-                <div className="alert alert-warn" style={{ marginTop: 10 }}>
-                  Web Bluetooth non rilevato su questo browser. Puoi comunque usare il{' '}
-                  <strong>Simulatore</strong> qui, oppure aprire l’app su <strong>Chrome Android (HTTPS)</strong>.
-                </div>
-              )}
-            </section>
+            {!ftmsRef.current?.isSupported() && (
+              <div className="alert alert-warn" style={{ padding: '7px 11px', fontSize: '0.78rem' }}>
+                Web Bluetooth non rilevato su questo browser: usa il <strong>Simulatore</strong> qui o{' '}
+                <strong>Chrome Android (HTTPS)</strong>.
+              </div>
+            )}
 
             {workoutCompleted && (
-              <div className="card" style={{ borderColor: 'var(--green)' }}>
-                <div className="row" style={{ alignItems: 'center' }}>
-                  <CheckCircle2 size={24} color="#22c55e" />
-                  <div>
-                    <div style={{ fontWeight: 700 }}>Allenamento completato!</div>
-                    <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
-                      Distanza totale: {(telemetry.totalDistanceM / 1000).toFixed(2)} km · Tempo:{' '}
-                      {formatDuration(telemetry.elapsedTimeS)}
-                    </div>
-                  </div>
+              <div
+                className="connection-strip"
+                style={{
+                  borderColor: 'rgba(16, 225, 125, 0.5)',
+                  background: 'rgba(16, 225, 125, 0.12)',
+                }}
+              >
+                <div className="connection-strip-left">
+                  <CheckCircle2 size={18} color="#10e17d" />
+                  <span>
+                    Allenamento completato · {(telemetry.totalDistanceM / 1000).toFixed(2)} km ·{' '}
+                    {formatDuration(telemetry.elapsedTimeS)}
+                  </span>
                 </div>
+                <button className="btn btn-success btn-sm" onClick={() => setTab('coach')}>
+                  <Download size={13} /> Esporta &amp; Coach AI
+                </button>
               </div>
             )}
 
@@ -1175,21 +1268,21 @@ export function App() {
                     : 'state-pace'
                 }`}
               >
-                <div className="card-header">
+                <div className="card-header" style={{ marginBottom: 8 }}>
                   <div>
                     <span
                       style={{
                         fontFamily: 'var(--font-mono)',
-                        fontSize: '0.72rem',
+                        fontSize: '0.7rem',
                         color: 'var(--muted)',
                         letterSpacing: '0.06em',
                       }}
                     >
-                      BLOCCO {currentStepIdx + 1} / {steps.length} ·{' '}
+                      BLOCCO {currentStepIdx + 1}/{steps.length} ·{' '}
                       {(telemetry.totalDistanceM / 1000).toFixed(2)} KM ·{' '}
                       {formatDuration(telemetry.elapsedTimeS)}
                     </span>
-                    <h2 className="card-title" style={{ fontSize: '1.22rem', marginTop: 3 }}>
+                    <h2 className="card-title" style={{ fontSize: '1.12rem', marginTop: 2 }}>
                       {currentStep.label}
                     </h2>
                   </div>
@@ -1211,57 +1304,39 @@ export function App() {
                   nextStepLabel={nextStep?.label}
                 />
 
-                <div
-                  className="row"
-                  style={{
-                    justifyContent: 'space-between',
-                    fontSize: '0.78rem',
-                    color: 'var(--muted)',
-                    marginBottom: 4,
-                  }}
-                >
-                  <span>
-                    Rimanente blocco:{' '}
-                    <strong style={{ color: 'var(--text)', fontFamily: 'var(--font-mono)' }}>
-                      {stepProgress.remainingLabel}
-                    </strong>
-                  </span>
-                  <span style={{ fontFamily: 'var(--font-mono)' }}>
-                    {Math.round(stepProgress.pct)}%
-                  </span>
+                {/* Split Center Stage: BPM Gauge LEFT + Overlaid Red HR / Blue Speed Chart RIGHT */}
+                <div className="cockpit-hero-stage">
+                  <LiveHrGauge
+                    step={currentStep}
+                    heartRateBpm={telemetry.heartRateBpm}
+                    speedKmh={telemetry.speedKmh}
+                    hrTrendBpmPer10s={hrTrendBpmPer10s}
+                    hrZoneBadgeClass={hrZoneBadgeClass}
+                    stepProgressPct={stepProgress.pct}
+                    remainingLabel={stepProgress.remainingLabel}
+                    workoutActive={workoutActive}
+                  />
+                  <LiveTelemetryChart
+                    samples={liveSamples}
+                    activeStep={currentStep}
+                    compact
+                  />
                 </div>
 
-                <LiveHrGauge
-                  step={currentStep}
-                  heartRateBpm={telemetry.heartRateBpm}
-                  speedKmh={telemetry.speedKmh}
-                  hrTrendBpmPer10s={hrTrendBpmPer10s}
-                  hrZoneBadgeClass={hrZoneBadgeClass}
-                  stepProgressPct={stepProgress.pct}
-                  remainingLabel={stepProgress.remainingLabel}
-                  workoutActive={workoutActive}
-                />
-
-                <div className="cockpit-tiles">
+                {/* 3-Column Strip: Speed (left) | LARGE Pace Hero Box (center) | Incline (right) */}
+                <div className="cockpit-tiles-3">
                   <div className="control-tile">
                     <div className="tile-head">
                       <span className="tile-label">
-                        <Activity size={13} color="#00e5ff" /> Velocità &amp; Ritmo
+                        <Activity size={13} color="#38bdf8" /> Velocità
                       </span>
                       <span className="tile-meta">
-                        {telemetry.speedKmh > 0.5
-                          ? `${formatPace(3600 / telemetry.speedKmh)} /km`
-                          : "--'--\" /km"}
+                        Tgt {commandedSpeedKmh > 0 ? `${commandedSpeedKmh.toFixed(1)}` : '--'}
                       </span>
                     </div>
-                    <div className="tile-main-row">
-                      <div className="tile-value">
-                        {telemetry.speedKmh.toFixed(1)}
-                        <span>km/h</span>
-                      </div>
-                      <div className="tile-meta">
-                        Target {commandedSpeedKmh > 0 ? `${commandedSpeedKmh.toFixed(1)}` : '--'}
-                      </div>
+                    <div className="tile-value">
+                      {telemetry.speedKmh.toFixed(1)}
+                      <span>km/h</span>
                     </div>
                     <div className="tile-stepper">
                       <button
@@ -1273,7 +1348,7 @@ export function App() {
                           )
                         }
                       >
-                        -0.2 km/h
+                        -0.2
                       </button>
                       <button
                         className="stepper-btn"
@@ -1284,8 +1359,28 @@ export function App() {
                           )
                         }
                       >
-                        +0.2 km/h
+                        +0.2
                       </button>
+                    </div>
+                  </div>
+
+                  <div className="pace-hero-tile">
+                    <span className="tile-label" style={{ color: '#7dd3fc' }}>
+                      Passo Attuale · Blocco {Math.round(stepProgress.pct)}%
+                    </span>
+                    <div className="pace-hero-val">
+                      {telemetry.speedKmh > 0.5
+                        ? formatPace(3600 / telemetry.speedKmh)
+                        : "--'--\""}
+                      <span>/km</span>
+                    </div>
+                    <div className="pace-hero-meta">
+                      <span>
+                        Resta: <strong style={{ color: 'var(--text)' }}>{stepProgress.remainingLabel}</strong>
+                      </span>
+                      <span>
+                        Tot: <strong style={{ color: 'var(--text)' }}>{(telemetry.totalDistanceM / 1000).toFixed(2)} km</strong>
+                      </span>
                     </div>
                   </div>
 
@@ -1294,7 +1389,7 @@ export function App() {
                       <span className="tile-label">
                         <Mountain size={13} color="#ff9f1c" /> Pendenza
                       </span>
-                      <span className="tile-meta">Target {commandedInclinePct.toFixed(1)}%</span>
+                      <span className="tile-meta">Tgt {commandedInclinePct.toFixed(1)}%</span>
                     </div>
                     <div className="tile-main-row">
                       <div className="tile-value">
@@ -1323,13 +1418,13 @@ export function App() {
                 </div>
 
                 {currentStep.targetType === 'hr_zone' && (
-                  <div className={`hr-status-pill ${hrZoneBadgeClass}`} style={{ marginTop: 12 }}>
+                  <div className={`hr-status-pill ${hrZoneBadgeClass}`} style={{ marginTop: 10 }}>
                     <span>{hrStatusMsg}</span>
                     {workoutActive && <span className="countdown-pill">Check {hrCountdownSec}s</span>}
                   </div>
                 )}
 
-                <div className="row" style={{ marginTop: 14 }}>
+                <div className="row" style={{ marginTop: 12 }}>
                   {!workoutActive ? (
                     <button
                       className="btn btn-primary btn-lg"
@@ -1433,7 +1528,31 @@ export function App() {
         {/* TAB 3: CALIBRATED SIMULATION */}
         {tab === 'simulation' && <SimulationView steps={steps} safety={safety} />}
 
-        {/* TAB 4: SETTINGS & SAFETY */}
+        {/* TAB 4: COACH AI & SESSION EXPORT */}
+        {tab === 'coach' && (
+          <CoachStudioView
+            sessions={workoutHistory}
+            selectedSessionId={selectedSessionId}
+            onSelectSession={(id) => setSelectedSessionId(id)}
+            onDeleteSession={(id) =>
+              setWorkoutHistory((prev) => prev.filter((s) => s.id !== id))
+            }
+            onGenerateDemoSession={() => {
+              const demo = createSessionFromSimulation(steps, safety);
+              setWorkoutHistory((prev) => [demo, ...prev].slice(0, 15));
+              setSelectedSessionId(demo.id);
+            }}
+            onSaveAnalysis={(sessionId: string, analysis: CoachAiAnalysis) =>
+              setWorkoutHistory((prev) =>
+                prev.map((s) => (s.id === sessionId ? { ...s, aiAnalysis: analysis } : s)),
+              )
+            }
+            aiSettings={aiSettings}
+            onGoToSettings={() => setTab('settings')}
+          />
+        )}
+
+        {/* TAB 5: SETTINGS & SAFETY */}
         {tab === 'settings' && (
           <>
             <section className="card">
@@ -2139,6 +2258,13 @@ export function App() {
             Simulazione
           </button>
           <button
+            className={`nav-btn ${tab === 'coach' ? 'active' : ''}`}
+            onClick={() => setTab('coach')}
+          >
+            <Bot size={20} />
+            Coach AI
+          </button>
+          <button
             className={`nav-btn ${tab === 'settings' ? 'active' : ''}`}
             onClick={() => setTab('settings')}
           >
@@ -2148,6 +2274,7 @@ export function App() {
         </div>
       </nav>
     </div>
+    </>
   );
 }
 

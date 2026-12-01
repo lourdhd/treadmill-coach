@@ -1,6 +1,106 @@
+import { useEffect, useMemo, useRef } from 'react';
 import { Heart } from 'lucide-react';
-import type { WorkoutStep } from '../types/workout';
-import { clamp, formatPace } from '../services/hrController';
+import type { LiveTelemetryPoint, WorkoutStep } from '../types/workout';
+import { clamp, formatDuration, formatPace } from '../services/hrController';
+
+export type VisualAuraState = 'in-zone' | 'low' | 'high' | 'pace';
+
+interface AmbientHaloCanvasProps {
+  visualState: VisualAuraState;
+  heartRateBpm: number;
+  active: boolean;
+}
+
+export function AmbientHaloCanvas({
+  visualState,
+  heartRateBpm,
+  active,
+}: AmbientHaloCanvasProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const palette =
+      visualState === 'in-zone'
+        ? { r: 16, g: 225, b: 125, r2: 200, g2: 255, b2: 0 }
+        : visualState === 'high'
+          ? { r: 255, g: 46, b: 99, r2: 255, g2: 92, b2: 50 }
+          : { r: 30, g: 165, b: 255, r2: 0, g2: 229, b2: 255 };
+
+    let rafId = 0;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+    };
+    resize();
+    window.addEventListener('resize', resize);
+
+    const draw = (nowMs: number) => {
+      const w = canvas.width;
+      const h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const bpm = heartRateBpm > 40 ? heartRateBpm : 74;
+      const beatFreq = (bpm / 60) * Math.PI * 2;
+      const t = nowMs / 1000;
+      const pulse = prefersReduced
+        ? 0.5
+        : 0.5 + 0.5 * Math.sin(t * (active ? beatFreq : 1.1));
+      const intensity = active ? 0.3 + pulse * 0.16 : 0.2 + pulse * 0.06;
+
+      // Primary top-left breathing halo
+      const rad1 = Math.max(w, h) * (0.46 + pulse * 0.05);
+      const g1 = ctx.createRadialGradient(w * 0.24, h * 0.22, 0, w * 0.24, h * 0.22, rad1);
+      g1.addColorStop(0, `rgba(${palette.r}, ${palette.g}, ${palette.b}, ${intensity.toFixed(3)})`);
+      g1.addColorStop(0.5, `rgba(${palette.r}, ${palette.g}, ${palette.b}, ${(intensity * 0.35).toFixed(3)})`);
+      g1.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g1;
+      ctx.fillRect(0, 0, w, h);
+
+      // Secondary right-side counter halo
+      const rad2 = Math.max(w, h) * (0.42 + (1 - pulse) * 0.05);
+      const g2 = ctx.createRadialGradient(w * 0.78, h * 0.45, 0, w * 0.78, h * 0.45, rad2);
+      g2.addColorStop(0, `rgba(${palette.r2}, ${palette.g2}, ${palette.b2}, ${(intensity * 0.72).toFixed(3)})`);
+      g2.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g2;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle heartbeat ripple ring when live
+      if (active && !prefersReduced) {
+        const phase = (t * (bpm / 60)) % 1;
+        const ringR = Math.min(w, h) * (0.14 + phase * 0.34);
+        const ringAlpha = (1 - phase) * 0.14;
+        ctx.beginPath();
+        ctx.arc(w * 0.5, h * 0.42, ringR, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(${palette.r}, ${palette.g}, ${palette.b}, ${ringAlpha.toFixed(3)})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+
+      if (!prefersReduced) {
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(draw);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resize);
+    };
+  }, [active, heartRateBpm, visualState]);
+
+  return <canvas ref={canvasRef} className="ambient-halo-canvas" aria-hidden="true" />;
+}
 
 interface WorkoutProfileBarProps {
   steps: WorkoutStep[];
@@ -420,6 +520,291 @@ export function WorkoutTimelineStrip({
           <span>Prossimo blocco</span>
           <strong>{nextStepLabel}</strong>
         </div>
+      )}
+    </div>
+  );
+}
+
+interface LiveTelemetryChartProps {
+  samples: LiveTelemetryPoint[];
+  activeStep?: WorkoutStep;
+  compact?: boolean;
+}
+
+export function LiveTelemetryChart({
+  samples,
+  activeStep,
+  compact = false,
+}: LiveTelemetryChartProps) {
+  const geom = useMemo(() => {
+    const W = 520;
+    const H = compact ? 185 : 210;
+    const padL = 34;
+    const padR = 34;
+    const padT = 14;
+    const padB = 22;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    if (samples.length < 2) {
+      return {
+        W,
+        H,
+        padL,
+        padR,
+        padT,
+        padB,
+        plotW,
+        plotH,
+        ready: false as const,
+      };
+    }
+
+    const minT = samples[0].timeSec;
+    const maxT = Math.max(minT + 10, samples[samples.length - 1].timeSec);
+
+    const validHrs = samples.filter((s) => s.heartRateBpm > 0).map((s) => s.heartRateBpm);
+    const hrAll = [
+      ...validHrs,
+      ...(activeStep?.targetType === 'hr_zone' ? [activeStep.targetMin, activeStep.targetMax] : []),
+      75,
+      165,
+    ];
+    const minHr = Math.max(55, Math.floor((Math.min(...hrAll) - 6) / 5) * 5);
+    const maxHr = Math.min(205, Math.ceil((Math.max(...hrAll) + 6) / 5) * 5);
+
+    const spds = samples.map((s) => s.speedKmh);
+    const minSpd = Math.max(0, Math.floor(Math.min(...spds, 5) - 1));
+    const maxSpd = Math.max(minSpd + 4, Math.ceil(Math.max(...spds, 12) + 1));
+
+    const xOf = (t: number) => padL + ((t - minT) / Math.max(1, maxT - minT)) * plotW;
+    const yHr = (hr: number) =>
+      padT + (1 - (hr - minHr) / Math.max(1, maxHr - minHr)) * plotH;
+    const ySpd = (spd: number) =>
+      padT + (1 - (spd - minSpd) / Math.max(1, maxSpd - minSpd)) * plotH;
+
+    const stride = samples.length > 260 ? Math.ceil(samples.length / 260) : 1;
+    const sampled: LiveTelemetryPoint[] = [];
+    for (let i = 0; i < samples.length; i += stride) {
+      sampled.push(samples[i]);
+    }
+    const last = samples[samples.length - 1];
+    if (sampled[sampled.length - 1] !== last) sampled.push(last);
+
+    const hrPts = sampled.filter((s) => s.heartRateBpm > 0);
+    const hrPath = hrPts
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xOf(p.timeSec).toFixed(1)},${yHr(p.heartRateBpm).toFixed(1)}`)
+      .join(' ');
+    const hrArea =
+      hrPts.length >= 2
+        ? `${hrPath} L${xOf(hrPts[hrPts.length - 1].timeSec).toFixed(1)},${(H - padB).toFixed(1)} L${xOf(hrPts[0].timeSec).toFixed(1)},${(H - padB).toFixed(1)} Z`
+        : '';
+
+    const spdPath = sampled
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xOf(p.timeSec).toFixed(1)},${ySpd(p.speedKmh).toFixed(1)}`)
+      .join(' ');
+    const spdArea =
+      sampled.length >= 2
+        ? `${spdPath} L${xOf(sampled[sampled.length - 1].timeSec).toFixed(1)},${(H - padB).toFixed(1)} L${xOf(sampled[0].timeSec).toFixed(1)},${(H - padB).toFixed(1)} Z`
+        : '';
+
+    const lastHrPt = hrPts[hrPts.length - 1];
+    const lastSpdPt = sampled[sampled.length - 1];
+
+    return {
+      W,
+      H,
+      padL,
+      padR,
+      padT,
+      padB,
+      plotW,
+      plotH,
+      ready: true as const,
+      minT,
+      maxT,
+      minHr,
+      maxHr,
+      minSpd,
+      maxSpd,
+      xOf,
+      yHr,
+      ySpd,
+      hrPath,
+      hrArea,
+      spdPath,
+      spdArea,
+      lastHrPos: lastHrPt ? { x: xOf(lastHrPt.timeSec), y: yHr(lastHrPt.heartRateBpm), v: lastHrPt.heartRateBpm } : null,
+      lastSpdPos: lastSpdPt ? { x: xOf(lastSpdPt.timeSec), y: ySpd(lastSpdPt.speedKmh), v: lastSpdPt.speedKmh } : null,
+      hrTicks: [minHr, Math.round((minHr + maxHr) / 2), maxHr],
+      spdTicks: [minSpd, Math.round((minSpd + maxSpd) / 2), maxSpd],
+      timeTicks: [minT, Math.round((minT + maxT) / 2), maxT],
+    };
+  }, [activeStep, compact, samples]);
+
+  return (
+    <div className="live-chart-panel">
+      <div className="live-chart-head">
+        <span className="chart-pill red">
+          <i /> FC (bpm)
+        </span>
+        <span className="chart-pill blue">
+          <i /> Velocità (km/h)
+        </span>
+      </div>
+
+      {!geom.ready ? (
+        <div className="live-chart-empty">
+          Avvia l&apos;allenamento per tracciare in tempo reale battiti (rosso) e velocità (blu).
+        </div>
+      ) : (
+        <svg
+          viewBox={`0 0 ${geom.W} ${geom.H}`}
+          className="chart-svg"
+          role="img"
+          aria-label="Grafico sovrapposto battiti cardiaci e velocità"
+        >
+          <defs>
+            <linearGradient id="liveHrFill" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="rgba(255, 46, 99, 0.36)" />
+              <stop offset="100%" stopColor="rgba(255, 46, 99, 0)" />
+            </linearGradient>
+            <linearGradient id="liveSpdFill" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="rgba(56, 189, 248, 0.25)" />
+              <stop offset="100%" stopColor="rgba(56, 189, 248, 0)" />
+            </linearGradient>
+            <filter id="neonRedGlow" x="-15%" y="-25%" width="130%" height="150%">
+              <feGaussianBlur stdDeviation="2.6" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+            <filter id="neonBlueGlow" x="-15%" y="-25%" width="130%" height="150%">
+              <feGaussianBlur stdDeviation="2.4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+
+          {activeStep?.targetType === 'hr_zone' && (
+            <rect
+              x={geom.padL}
+              y={geom.yHr(Math.max(activeStep.targetMin, activeStep.targetMax))}
+              width={geom.plotW}
+              height={Math.max(
+                4,
+                geom.yHr(Math.min(activeStep.targetMin, activeStep.targetMax)) -
+                  geom.yHr(Math.max(activeStep.targetMin, activeStep.targetMax)),
+              )}
+              fill="rgba(16, 225, 125, 0.14)"
+              stroke="rgba(16, 225, 125, 0.35)"
+              strokeWidth="0.8"
+            />
+          )}
+
+          {geom.hrTicks.map((hr, idx) => {
+            const y = geom.yHr(hr);
+            const spd = geom.spdTicks[idx];
+            return (
+              <g key={`grid-${hr}`}>
+                <line
+                  x1={geom.padL}
+                  y1={y}
+                  x2={geom.W - geom.padR}
+                  y2={y}
+                  stroke="rgba(255,255,255,0.07)"
+                  strokeDasharray="3,3"
+                />
+                <text
+                  x={geom.padL - 5}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  fill="#fb7185"
+                  fontSize="9.5"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  {hr}
+                </text>
+                {spd !== undefined && (
+                  <text
+                    x={geom.W - geom.padR + 5}
+                    y={y + 3.5}
+                    textAnchor="start"
+                    fill="#38bdf8"
+                    fontSize="9.5"
+                    fontFamily="JetBrains Mono, monospace"
+                  >
+                    {spd}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+
+          {geom.spdArea && <path d={geom.spdArea} fill="url(#liveSpdFill)" />}
+          {geom.spdPath && (
+            <path
+              d={geom.spdPath}
+              fill="none"
+              stroke="#38bdf8"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              filter="url(#neonBlueGlow)"
+            />
+          )}
+
+          {geom.hrArea && <path d={geom.hrArea} fill="url(#liveHrFill)" />}
+          {geom.hrPath && (
+            <path
+              d={geom.hrPath}
+              fill="none"
+              stroke="#ff2e63"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+              filter="url(#neonRedGlow)"
+            />
+          )}
+
+          {geom.lastSpdPos && (
+            <circle
+              cx={geom.lastSpdPos.x}
+              cy={geom.lastSpdPos.y}
+              r="4"
+              fill="#e0f2fe"
+              stroke="#38bdf8"
+              strokeWidth="2"
+              filter="url(#neonBlueGlow)"
+            />
+          )}
+          {geom.lastHrPos && (
+            <circle
+              cx={geom.lastHrPos.x}
+              cy={geom.lastHrPos.y}
+              r="4.5"
+              fill="#ffe4e6"
+              stroke="#ff2e63"
+              strokeWidth="2.2"
+              filter="url(#neonRedGlow)"
+            />
+          )}
+
+          {geom.timeTicks.map((t, idx) => (
+            <text
+              key={`xt-${idx}`}
+              x={geom.xOf(t)}
+              y={geom.H - 5}
+              textAnchor="middle"
+              fill="#94a3b8"
+              fontSize="9.5"
+              fontFamily="JetBrains Mono, monospace"
+            >
+              {formatDuration(t)}
+            </text>
+          ))}
+        </svg>
       )}
     </div>
   );
