@@ -57,8 +57,9 @@ export function buildSessionRecord(params: {
   completed: boolean;
   steps: WorkoutStep[];
   samples: LiveTelemetryPoint[];
+  environment?: WorkoutSessionRecord['environment'];
 }): WorkoutSessionRecord {
-  const { startedAt, endedAt, deviceName, source, completed, steps } = params;
+  const { startedAt, endedAt, deviceName, source, completed, steps, environment } = params;
   const samples = downsampleSamples(params.samples);
   const last = samples[samples.length - 1];
   const durationSec = last ? Math.max(1, Math.round(last.timeSec)) : 0;
@@ -102,6 +103,7 @@ export function buildSessionRecord(params: {
     maxSpeedKmh,
     maxInclinePct: Math.round(maxInclinePct * 10) / 10,
     hrTimeInZonePct,
+    ...(environment ? { environment } : {}),
     steps,
     samples,
   };
@@ -286,6 +288,18 @@ export function buildCoachAiPromptText(session: WorkoutSessionRecord): string {
     )
     .join('\n');
 
+  const envParts: string[] = [];
+  if (session.environment?.avgTempC !== undefined) {
+    envParts.push(`${session.environment.avgTempC.toFixed(1)}°C`);
+  }
+  if (session.environment?.avgHumidityPct !== undefined) {
+    envParts.push(`${Math.round(session.environment.avgHumidityPct)}% umidità`);
+  }
+  if (session.environment?.avgCo2Ppm !== undefined) {
+    envParts.push(`${Math.round(session.environment.avgCo2Ppm)} ppm CO2`);
+  }
+  const envLine = envParts.length ? `\n- Ambiente stanza: ${envParts.join(' · ')}` : '';
+
   return `Sei un coach professionista di corsa su tapis roulant. Analizza questa sessione reale registrata su Adidas T24c e dammi un feedback tecnico chiaro e pratico in italiano.
 
 RIEPILOGO SESSIONE:
@@ -293,7 +307,7 @@ RIEPILOGO SESSIONE:
 - Durata: ${formatDuration(session.durationSec)} | Distanza: ${session.distanceKm.toFixed(2)} km
 - FC Media / Max: ${session.avgHrBpm} / ${session.maxHrBpm} bpm | Tempo in Zona FC: ${session.hrTimeInZonePct}%
 - Velocità Media / Max: ${session.avgSpeedKmh.toFixed(1)} / ${session.maxSpeedKmh.toFixed(1)} km/h (passo medio ${avgPace}/km)
-- Pendenza Max usata: ${session.maxInclinePct.toFixed(1)}%
+- Pendenza Max usata: ${session.maxInclinePct.toFixed(1)}%${envLine}
 
 DETTAGLIO BLOCCHI:
 ${blockLines.join('\n')}

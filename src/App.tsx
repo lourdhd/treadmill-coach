@@ -10,18 +10,23 @@ import {
   CheckCircle2,
   Download,
   Heart,
+  Home,
   ImagePlus,
+  Lightbulb,
   Lock,
   LogOut,
   Mountain,
+  Music,
   Pause,
   Play,
   Plus,
   RotateCcw,
   Settings,
   SkipForward,
+  Snowflake,
   Sparkles,
   Square,
+  Thermometer,
   Trash2,
   TrendingUp,
   Upload,
@@ -32,6 +37,10 @@ import type {
   AiSettings,
   CoachAiAnalysis,
   ElevenLabsVoiceOption,
+  HaEntityOption,
+  HaLightSnapshot,
+  HaRoomLiveState,
+  HaRoomSettings,
   HrSample,
   LiveTelemetryPoint,
   LogEntry,
@@ -94,6 +103,17 @@ import {
   loadWorkoutHistory,
   saveWorkoutHistory,
 } from './services/coachAnalyzer';
+import {
+  DEFAULT_HA_SETTINGS,
+  checkHaStatus,
+  controlHaClimate,
+  controlHaMedia,
+  fetchHaEntities,
+  fetchHaRoomState,
+  restoreHaLight,
+  syncHaZoneLight,
+  type HaBridgeStatus,
+} from './services/haBridge';
 
 type Tab = 'workout' | 'run' | 'simulation' | 'coach' | 'settings';
 
@@ -206,6 +226,14 @@ export function App() {
     loadWorkoutHistory(),
   );
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [haSettings, setHaSettings] = useState<HaRoomSettings>(() =>
+    loadStored('tc_ha_settings_v1', DEFAULT_HA_SETTINGS),
+  );
+  const [haStatus, setHaStatus] = useState<HaBridgeStatus | null>(null);
+  const [haEntities, setHaEntities] = useState<HaEntityOption[]>([]);
+  const [haLive, setHaLive] = useState<HaRoomLiveState | null>(null);
+  const [haBusy, setHaBusy] = useState(false);
+  const [haMsg, setHaMsg] = useState<string | null>(null);
 
   // Workout execution state
   const [workoutActive, setWorkoutActive] = useState(false);
@@ -227,6 +255,10 @@ export function App() {
   const lastResumeWorkoutSecRef = useRef<number | null>(null);
   const liveSamplesRef = useRef<LiveTelemetryPoint[]>([]);
   const sessionStartedAtRef = useRef<string>(new Date().toISOString());
+  const haLightSnapshotRef = useRef<HaLightSnapshot | undefined>(undefined);
+  const lastSyncedLightStateRef = useRef<VisualAuraState | null>(null);
+  const autoCoolTriggeredRef = useRef<boolean>(false);
+  const envSamplesRef = useRef<Array<{ tempC?: number; humidityPct?: number; co2Ppm?: number }>>([]);
 
   const addLog = useCallback(
     (message: string, level: LogEntry['level'] = 'info') => {
@@ -273,6 +305,39 @@ export function App() {
   useEffect(() => {
     saveWorkoutHistory(workoutHistory);
   }, [workoutHistory]);
+
+  useEffect(() => {
+    localStorage.setItem('tc_ha_settings_v1', JSON.stringify(haSettings));
+  }, [haSettings]);
+
+  useEffect(() => {
+    void checkHaStatus().then((st) => setHaStatus(st));
+  }, []);
+
+  useEffect(() => {
+    if (!haStatus?.reachable || !haSettings.enabled) return;
+    let cancelled = false;
+    const poll = async () => {
+      const state = await fetchHaRoomState(haSettings);
+      if (cancelled || !state) return;
+      setHaLive(state);
+      if (workoutActive) {
+        envSamplesRef.current.push({
+          tempC: state.tempC,
+          humidityPct: state.humidityPct,
+          co2Ppm: state.co2Ppm,
+        });
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => {
+      void poll();
+    }, 12000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [haSettings, haStatus?.reachable, workoutActive]);
 
   const refreshTtsStats = useCallback(async () => {
     setTtsUsage(getTtsUsage());
@@ -420,6 +485,14 @@ export function App() {
     liveSamplesRef.current = [];
     setLiveSamples([]);
     sessionStartedAtRef.current = new Date().toISOString();
+    envSamplesRef.current = [];
+    autoCoolTriggeredRef.current = false;
+    lastSyncedLightStateRef.current = null;
+    if (haStatus?.reachable && haSettings.enabled && haSettings.lightSyncEnabled && haSettings.lightEntityId) {
+      haLightSnapshotRef.current = haLive?.lightSnapshot;
+    } else {
+      haLightSnapshotRef.current = undefined;
+    }
     learnedZoneSpeedsRef.current = {};
     stableZoneTicksRef.current = 0;
     lastResumeWorkoutSecRef.current = null;
@@ -461,6 +534,19 @@ export function App() {
     (completed: boolean) => {
       const recorded = liveSamplesRef.current;
       if (recorded.length < 2) return;
+      const envPts = envSamplesRef.current;
+      const avgOf = (vals: number[]) =>
+        vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10 : undefined;
+      const avgTempC = avgOf(envPts.map((e) => e.tempC).filter((v): v is number => v !== undefined));
+      const avgHumidityPct = avgOf(
+        envPts.map((e) => e.humidityPct).filter((v): v is number => v !== undefined),
+      );
+      const avgCo2Ppm = avgOf(envPts.map((e) => e.co2Ppm).filter((v): v is number => v !== undefined));
+      const environment =
+        avgTempC !== undefined || avgHumidityPct !== undefined || avgCo2Ppm !== undefined
+          ? { avgTempC, avgHumidityPct, avgCo2Ppm }
+          : undefined;
+
       const record = buildSessionRecord({
         startedAt: sessionStartedAtRef.current,
         deviceName: telemetry.deviceName || 'Adidas T24c',
@@ -468,6 +554,7 @@ export function App() {
         completed,
         steps,
         samples: recorded,
+        environment,
       });
       setWorkoutHistory((prev) => [record, ...prev].slice(0, 15));
       setSelectedSessionId(record.id);
@@ -482,6 +569,10 @@ export function App() {
   const stopWorkout = async () => {
     setWorkoutActive(false);
     finalizeAndSaveSession(false);
+    if (haSettings.lightEntityId && haLightSnapshotRef.current) {
+      void restoreHaLight(haSettings.lightEntityId, haLightSnapshotRef.current);
+      haLightSnapshotRef.current = undefined;
+    }
     await sendInclineCommand(safety.baseInclinePct);
     await sendStopCommand();
     playTransitionBeep(440, 250);
@@ -500,6 +591,10 @@ export function App() {
         setWorkoutActive(false);
         setWorkoutCompleted(true);
         finalizeAndSaveSession(true);
+        if (haSettings.lightEntityId && haLightSnapshotRef.current) {
+          void restoreHaLight(haSettings.lightEntityId, haLightSnapshotRef.current);
+          haLightSnapshotRef.current = undefined;
+        }
         await sendInclineCommand(safety.baseInclinePct);
         await sendStopCommand();
         playTransitionBeep(1046, 300);
@@ -533,6 +628,7 @@ export function App() {
       addLog,
       applyStepTarget,
       finalizeAndSaveSession,
+      haSettings.lightEntityId,
       refreshTtsStats,
       safety.baseInclinePct,
       safety.voiceFeedback,
@@ -805,6 +901,71 @@ export function App() {
       : tab === 'run' && currentStep?.targetType === 'hr_zone' && telemetry.heartRateBpm > 0
         ? hrZoneBadgeClass
         : 'pace';
+
+  // Sync Hue RGB light with live HR zone state
+  useEffect(() => {
+    if (
+      !workoutActive ||
+      !haStatus?.reachable ||
+      !haSettings.enabled ||
+      !haSettings.lightSyncEnabled ||
+      !haSettings.lightEntityId
+    ) {
+      return;
+    }
+    if (lastSyncedLightStateRef.current === ambientVisualState) return;
+    lastSyncedLightStateRef.current = ambientVisualState;
+    void syncHaZoneLight(
+      haSettings.lightEntityId,
+      ambientVisualState,
+      haSettings.lightBrightnessPct,
+    );
+  }, [
+    ambientVisualState,
+    haSettings.enabled,
+    haSettings.lightBrightnessPct,
+    haSettings.lightEntityId,
+    haSettings.lightSyncEnabled,
+    haStatus?.reachable,
+    workoutActive,
+  ]);
+
+  // Optional auto-cooling climate trigger when room or HR exceeds threshold
+  useEffect(() => {
+    if (
+      !workoutActive ||
+      autoCoolTriggeredRef.current ||
+      !haStatus?.reachable ||
+      !haSettings.enabled ||
+      !haSettings.autoCoolEnabled ||
+      !haSettings.climateEntityId
+    ) {
+      return;
+    }
+    const hotRoom =
+      haLive?.tempC !== undefined && haLive.tempC >= haSettings.autoCoolTempC;
+    const highHr =
+      telemetry.heartRateBpm > 0 && telemetry.heartRateBpm >= haSettings.autoCoolHrBpm;
+    if (hotRoom || highHr) {
+      autoCoolTriggeredRef.current = true;
+      void controlHaClimate(haSettings.climateEntityId, 'on', 'fan_only');
+      addLog(
+        `Clima Home Assistant attivato (${hotRoom ? `${haLive?.tempC?.toFixed(1)}°C` : `${telemetry.heartRateBpm} bpm`})`,
+        'info',
+      );
+    }
+  }, [
+    addLog,
+    haLive?.tempC,
+    haSettings.autoCoolEnabled,
+    haSettings.autoCoolHrBpm,
+    haSettings.autoCoolTempC,
+    haSettings.climateEntityId,
+    haSettings.enabled,
+    haStatus?.reachable,
+    telemetry.heartRateBpm,
+    workoutActive,
+  ]);
 
   return (
     <>
@@ -1161,6 +1322,72 @@ export function App() {
                     : 'Connessione FTMS'}
                 </span>
               </div>
+
+              {haStatus?.reachable && haSettings.enabled && (
+                <div className="env-pills-row">
+                  {haLive?.tempC !== undefined && (
+                    <span className="env-pill" title="Temperatura stanza (Home Assistant)">
+                      <Thermometer size={11} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C
+                    </span>
+                  )}
+                  {haLive?.humidityPct !== undefined && (
+                    <span className="env-pill" title="Umidità stanza">
+                      💧 {Math.round(haLive.humidityPct)}%
+                    </span>
+                  )}
+                  {haLive?.co2Ppm !== undefined && (
+                    <span
+                      className={`env-pill ${haLive.co2Ppm >= 1200 ? 'warn' : ''}`}
+                      title="Qualità aria CO₂"
+                    >
+                      CO₂ {Math.round(haLive.co2Ppm)}
+                    </span>
+                  )}
+                  {haSettings.mediaEntityId && (
+                    <span className="ha-mini-controls">
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '4px 7px' }}
+                        title="Play / Pausa speaker stanza"
+                        onClick={() =>
+                          void controlHaMedia(haSettings.mediaEntityId, 'play_pause')
+                        }
+                      >
+                        <Music size={12} />
+                      </button>
+                      <button
+                        className="btn btn-secondary btn-sm"
+                        style={{ padding: '4px 7px' }}
+                        title="Brano successivo"
+                        onClick={() => void controlHaMedia(haSettings.mediaEntityId, 'next')}
+                      >
+                        <SkipForward size={12} />
+                      </button>
+                    </span>
+                  )}
+                  {haSettings.climateEntityId && (
+                    <button
+                      className={`btn btn-sm ${
+                        haLive?.climateState && haLive.climateState !== 'off'
+                          ? 'btn-success'
+                          : 'btn-secondary'
+                      }`}
+                      style={{ padding: '4px 8px' }}
+                      title="Clima / Ventilazione stanza"
+                      onClick={() => {
+                        const isOn = Boolean(haLive?.climateState && haLive.climateState !== 'off');
+                        void controlHaClimate(
+                          haSettings.climateEntityId,
+                          isOn ? 'off' : 'on',
+                          'fan_only',
+                        );
+                      }}
+                    >
+                      <Snowflake size={12} />
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="row" style={{ gap: 6, alignItems: 'center' }}>
                 {!telemetry.connected ? (
@@ -2201,6 +2428,225 @@ export function App() {
                       }
                     />
                   </div>
+                </div>
+              )}
+            </section>
+
+            <section className="card">
+              <div className="card-header">
+                <h2 className="card-title">
+                  <span className="icon-chip cyan">
+                    <Home size={16} />
+                  </span>
+                  Home Assistant (Docker Locale — Camera da letto)
+                </h2>
+                <button
+                  className="btn btn-secondary btn-sm"
+                  disabled={haBusy || !haStatus?.reachable}
+                  onClick={async () => {
+                    setHaBusy(true);
+                    setHaMsg(null);
+                    try {
+                      const list = await fetchHaEntities();
+                      setHaEntities(list);
+                      const pick = (pred: (e: HaEntityOption) => boolean) =>
+                        list.find((e) => /camera da letto|hue color/i.test(e.name) && pred(e))?.entityId ||
+                        list.find(pred)?.entityId ||
+                        '';
+                      setHaSettings((p) => ({
+                        ...p,
+                        tempEntityId:
+                          p.tempEntityId ||
+                          pick((e) => e.domain === 'sensor' && e.deviceClass === 'temperature'),
+                        humidityEntityId:
+                          p.humidityEntityId ||
+                          pick((e) => e.domain === 'sensor' && e.deviceClass === 'humidity'),
+                        co2EntityId:
+                          p.co2EntityId ||
+                          pick((e) => e.domain === 'sensor' && e.deviceClass === 'carbon_dioxide'),
+                        lightEntityId:
+                          p.lightEntityId || pick((e) => e.domain === 'light' && Boolean(e.supportsColor)),
+                        climateEntityId:
+                          p.climateEntityId || pick((e) => e.domain === 'climate'),
+                        mediaEntityId:
+                          p.mediaEntityId || pick((e) => e.domain === 'media_player'),
+                      }));
+                      setHaMsg(`Caricate ${list.length} entità da Home Assistant.`);
+                    } catch (err) {
+                      setHaMsg((err as Error).message);
+                    } finally {
+                      setHaBusy(false);
+                    }
+                  }}
+                >
+                  {haBusy ? 'Carico...' : 'Carica entità da HA'}
+                </button>
+              </div>
+
+              <div
+                className={`alert ${haStatus?.reachable ? 'alert-info' : 'alert-warn'}`}
+                style={{ marginBottom: 12 }}
+              >
+                {haStatus?.message || 'Verifica connessione al bridge locale /api/ha/...'}
+              </div>
+
+              {haStatus?.reachable && (
+                <>
+                  <div className="grid-2">
+                    <div className="field">
+                      <label>Sensore Temperatura</label>
+                      <select
+                        className="select"
+                        value={haSettings.tempEntityId}
+                        onChange={(e) =>
+                          setHaSettings((p) => ({ ...p, tempEntityId: e.target.value }))
+                        }
+                      >
+                        <option value="">-- Nessuno --</option>
+                        {haEntities
+                          .filter((e) => e.domain === 'sensor' && e.deviceClass === 'temperature')
+                          .map((e) => (
+                            <option key={e.entityId} value={e.entityId}>
+                              {e.name} ({e.state} {e.unit || ''})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Sensore Umidità</label>
+                      <select
+                        className="select"
+                        value={haSettings.humidityEntityId}
+                        onChange={(e) =>
+                          setHaSettings((p) => ({ ...p, humidityEntityId: e.target.value }))
+                        }
+                      >
+                        <option value="">-- Nessuno --</option>
+                        {haEntities
+                          .filter((e) => e.domain === 'sensor' && e.deviceClass === 'humidity')
+                          .map((e) => (
+                            <option key={e.entityId} value={e.entityId}>
+                              {e.name} ({e.state}%)
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Luce RGB Zona Cardio (Hue)</label>
+                      <select
+                        className="select"
+                        value={haSettings.lightEntityId}
+                        onChange={(e) =>
+                          setHaSettings((p) => ({ ...p, lightEntityId: e.target.value }))
+                        }
+                      >
+                        <option value="">-- Nessuna --</option>
+                        {haEntities
+                          .filter((e) => e.domain === 'light')
+                          .map((e) => (
+                            <option key={e.entityId} value={e.entityId}>
+                              {e.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Clima / Ventilazione</label>
+                      <select
+                        className="select"
+                        value={haSettings.climateEntityId}
+                        onChange={(e) =>
+                          setHaSettings((p) => ({ ...p, climateEntityId: e.target.value }))
+                        }
+                      >
+                        <option value="">-- Nessuno --</option>
+                        {haEntities
+                          .filter((e) => e.domain === 'climate')
+                          .map((e) => (
+                            <option key={e.entityId} value={e.entityId}>
+                              {e.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Speaker Stanza</label>
+                      <select
+                        className="select"
+                        value={haSettings.mediaEntityId}
+                        onChange={(e) =>
+                          setHaSettings((p) => ({ ...p, mediaEntityId: e.target.value }))
+                        }
+                      >
+                        <option value="">-- Nessuno --</option>
+                        {haEntities
+                          .filter((e) => e.domain === 'media_player')
+                          .map((e) => (
+                            <option key={e.entityId} value={e.entityId}>
+                              {e.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Luminosità Luce Zona (%)</label>
+                      <input
+                        className="input"
+                        type="number"
+                        min="10"
+                        max="100"
+                        step="5"
+                        value={haSettings.lightBrightnessPct}
+                        onChange={(e) =>
+                          setHaSettings((p) => ({
+                            ...p,
+                            lightBrightnessPct: Number(e.target.value),
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="row" style={{ marginTop: 12 }}>
+                    <button
+                      className={`btn btn-sm ${haSettings.lightSyncEnabled ? 'btn-success' : 'btn-secondary'}`}
+                      onClick={() =>
+                        setHaSettings((p) => ({ ...p, lightSyncEnabled: !p.lightSyncEnabled }))
+                      }
+                    >
+                      <Lightbulb size={14} /> Hue Sync Zona FC:{' '}
+                      {haSettings.lightSyncEnabled ? 'ATTIVO' : 'OFF'}
+                    </button>
+                    <button
+                      className="btn btn-secondary btn-sm"
+                      disabled={!haSettings.lightEntityId}
+                      onClick={async () => {
+                        await syncHaZoneLight(
+                          haSettings.lightEntityId,
+                          'in-zone',
+                          haSettings.lightBrightnessPct,
+                        );
+                        setHaMsg('Luce testata in Verde (In Zona).');
+                      }}
+                    >
+                      Testa luce (Verde)
+                    </button>
+                    <button
+                      className={`btn btn-sm ${haSettings.autoCoolEnabled ? 'btn-success' : 'btn-secondary'}`}
+                      onClick={() =>
+                        setHaSettings((p) => ({ ...p, autoCoolEnabled: !p.autoCoolEnabled }))
+                      }
+                    >
+                      <Snowflake size={14} /> Clima Auto:{' '}
+                      {haSettings.autoCoolEnabled ? 'ATTIVO' : 'OFF'}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              {haMsg && (
+                <div className="alert alert-info" style={{ marginTop: 10 }}>
+                  {haMsg}
                 </div>
               )}
             </section>

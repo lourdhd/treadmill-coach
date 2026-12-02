@@ -191,7 +191,56 @@ export interface WorkoutSessionRecord {
   maxSpeedKmh: number;
   maxInclinePct: number;
   hrTimeInZonePct: number;
+  environment?: {
+    avgTempC?: number;
+    avgHumidityPct?: number;
+    avgCo2Ppm?: number;
+  };
   steps: WorkoutStep[];
   samples: LiveTelemetryPoint[];
   aiAnalysis?: CoachAiAnalysis;
+}
+
+export interface HaRoomSettings {
+  enabled: boolean;
+  tempEntityId: string;
+  humidityEntityId: string;
+  co2EntityId: string;
+  lightEntityId: string;
+  lightSyncEnabled: boolean;
+  lightBrightnessPct: number;
+  climateEntityId: string;
+  autoCoolEnabled: boolean;
+  autoCoolTempC: number;
+  autoCoolHrBpm: number;
+  mediaEntityId: string;
+}
+
+export interface HaEntityOption {
+  entityId: string;
+  name: string;
+  domain: 'sensor' | 'light' | 'climate' | 'media_player';
+  state: string;
+  unit?: string;
+  deviceClass?: string;
+  supportsColor?: boolean;
+}
+
+export interface HaLightSnapshot {
+  state: 'on' | 'off';
+  brightness?: number;
+  rgb_color?: [number, number, number];
+}
+
+export interface HaRoomLiveState {
+  tempC?: number;
+  humidityPct?: number;
+  co2Ppm?: number;
+  lightState?: string;
+  lightSnapshot?: HaLightSnapshot;
+  climateState?: string;
+  climateTempC?: number;
+  mediaState?: string;
+  mediaTitle?: string;
+  mediaArtist?: string;
 }
