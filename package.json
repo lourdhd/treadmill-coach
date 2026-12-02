@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "deploy": "npm run build && cf deploy --prebuilt"
+    "deploy": "npm run build && cf deploy --prebuilt",
+    "build:addon": "npm run build && node scripts/sync-addon.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.79.0",

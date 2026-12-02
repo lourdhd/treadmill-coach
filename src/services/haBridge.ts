@@ -30,7 +30,7 @@ export interface HaBridgeStatus {
 
 export async function checkHaStatus(): Promise<HaBridgeStatus> {
   try {
-    const res = await fetch('/api/ha/status', { cache: 'no-store' });
+    const res = await fetch('api/ha/status', { cache: 'no-store' });
     const ct = res.headers.get('content-type') || '';
     if (!res.ok || !ct.includes('application/json')) {
       return {
@@ -62,7 +62,7 @@ export async function checkHaStatus(): Promise<HaBridgeStatus> {
 }
 
 export async function fetchHaEntities(): Promise<HaEntityOption[]> {
-  const res = await fetch('/api/ha/entities', { cache: 'no-store' });
+  const res = await fetch('api/ha/entities', { cache: 'no-store' });
   if (!res.ok) {
     throw new Error(`Errore lettura entità HA (HTTP ${res.status})`);
   }
@@ -85,7 +85,7 @@ export async function fetchHaRoomState(
   if (!Array.from(params.keys()).length) return null;
 
   try {
-    const res = await fetch(`/api/ha/room?${params.toString()}`, { cache: 'no-store' });
+    const res = await fetch(`api/ha/room?${params.toString()}`, { cache: 'no-store' });
     if (!res.ok) return null;
     return (await res.json()) as HaRoomLiveState;
   } catch {
@@ -112,7 +112,7 @@ export async function syncHaZoneLight(
   brightnessPct: number,
 ): Promise<void> {
   if (!entityId) return;
-  await fetch('/api/ha/light-sync', {
+  await fetch('api/ha/light-sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -128,7 +128,7 @@ export async function restoreHaLight(
   snapshot?: HaLightSnapshot,
 ): Promise<void> {
   if (!entityId || !snapshot) return;
-  await fetch('/api/ha/light-sync', {
+  await fetch('api/ha/light-sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -146,7 +146,7 @@ export async function controlHaClimate(
   targetTempC?: number,
 ): Promise<void> {
   if (!entityId) return;
-  await fetch('/api/ha/climate', {
+  await fetch('api/ha/climate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ entityId, action, mode, targetTempC }),
@@ -158,7 +158,7 @@ export async function controlHaMedia(
   action: 'play_pause' | 'next' | 'previous',
 ): Promise<void> {
   if (!entityId) return;
-  await fetch('/api/ha/media', {
+  await fetch('api/ha/media', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ entityId, action }),

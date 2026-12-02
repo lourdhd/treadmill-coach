@@ -1,13 +1,33 @@
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 
+function loadAddonOptions() {
+  try {
+    const raw = fsSync.readFileSync('/data/options.json', 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+}
+
+const addonOptions = loadAddonOptions();
 const PORT = Number(process.env.PORT || 8080);
-const AUTH_PASSWORD = (process.env.AUTH_PASSWORD || '').trim();
-const AUTH_SECRET = (process.env.AUTH_SECRET || '').trim();
-const HA_URL = (process.env.HA_URL || '').trim().replace(/\/+$/, '');
-const HA_TOKEN = (process.env.HA_TOKEN || '').trim();
+const AUTH_PASSWORD = String(addonOptions.auth_password || process.env.AUTH_PASSWORD || '').trim();
+const AUTH_SECRET = String(addonOptions.auth_secret || process.env.AUTH_SECRET || '').trim();
+const SUPERVISOR_TOKEN = (process.env.SUPERVISOR_TOKEN || '').trim();
+const HA_TOKEN = (process.env.HA_TOKEN || SUPERVISOR_TOKEN).trim();
+const HA_URL = (process.env.HA_URL || (SUPERVISOR_TOKEN ? 'http://supervisor/core' : ''))
+  .trim()
+  .replace(/\/+$/, '');
+
+function isTrustedIngress(req) {
+  if (!req.headers['x-ingress-path']) return false;
+  const remote = String(req.socket?.remoteAddress || '');
+  return remote === '172.30.32.2' || remote === '::ffff:172.30.32.2';
+}
 
 const COOKIE_NAME = 'tc_session';
 const SESSION_TTL_SEC = 30 * 24 * 60 * 60;
@@ -303,7 +323,9 @@ async function handleHaApi(req, res, url) {
       return sendJson(res, 200, {
         configured: true,
         reachable: true,
-        message: 'Connesso a Home Assistant locale',
+        message: SUPERVISOR_TOKEN
+          ? 'Connesso a Home Assistant (Supervisor Add-on)'
+          : 'Connesso a Home Assistant locale',
       });
     } catch (err) {
       return sendJson(res, 200, {
@@ -572,7 +594,7 @@ const server = http.createServer(async (req, res) => {
     });
   }
 
-  if (AUTH_PASSWORD) {
+  if (AUTH_PASSWORD && !isTrustedIngress(req)) {
     const token = parseCookie(req.headers.cookie, COOKIE_NAME);
     if (url.pathname === LOGOUT_PATH) {
       res.writeHead(303, {
