@@ -29,6 +29,21 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+}
+
+button,
+.btn,
+.stepper-btn,
+.nav-btn,
+.auto-control-toggle {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   margin: 0;
   min-height: 100dvh;
@@ -59,7 +74,7 @@ body {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  padding-bottom: 98px;
+  padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
 }
 
 /* Sticky Slim Topbar */
@@ -299,6 +314,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 13px;
 }
@@ -1438,7 +1454,7 @@ body {
 /* Floating Glass Bottom Dock */
 .bottom-nav {
   position: fixed;
-  bottom: 12px;
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
   left: 0;
   right: 0;
   display: flex;
@@ -1670,4 +1686,334 @@ body {
   background: rgba(0, 229, 255, 0.1);
   border: 1px solid rgba(0, 229, 255, 0.3);
   color: #bae6fd;
+}
+
+.table-scroll-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ===================================================================== */
+/* Smartphone Responsive Overhaul (Galaxy S24 Ultra & Portrait Phones)    */
+/* ===================================================================== */
+@media (max-width: 540px) {
+  .topbar {
+    padding: 6px 10px;
+    gap: 6px;
+  }
+
+  .brand {
+    gap: 7px;
+  }
+
+  .brand-emblem {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+
+  .brand h1 {
+    font-size: 0.84rem;
+    gap: 5px;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .env-pills-row {
+    gap: 4px;
+    flex-wrap: nowrap;
+  }
+
+  .env-pill {
+    padding: 2px 6px;
+    font-size: 0.66rem;
+  }
+
+  .main-content {
+    padding: 8px 8px;
+    gap: 8px;
+  }
+
+  .card {
+    padding: 11px 10px;
+    border-radius: 16px;
+  }
+
+  .connection-strip {
+    padding: 7px 9px;
+    gap: 7px;
+  }
+
+  .connection-strip-left {
+    font-size: 0.76rem;
+  }
+
+  .connection-strip > .row {
+    width: 100%;
+    gap: 6px;
+  }
+
+  .connection-strip > .row .btn {
+    flex: 1 1 auto;
+    min-height: 38px;
+    padding: 7px 10px;
+    font-size: 0.78rem;
+  }
+
+  .cockpit-header-bar {
+    gap: 7px;
+    margin-bottom: 8px;
+  }
+
+  .cockpit-step-title {
+    font-size: 1.05rem;
+  }
+
+  .cockpit-header-stats {
+    order: 3;
+    flex-basis: 100%;
+    padding: 6px 8px;
+    border-radius: 12px;
+  }
+
+  .cockpit-stat-label {
+    font-size: 0.58rem;
+  }
+
+  .cockpit-stat-value {
+    font-size: 1.12rem;
+  }
+
+  .env-pill-lg {
+    padding: 3px 8px;
+    font-size: 0.7rem;
+  }
+
+  .badge {
+    padding: 3px 8px;
+    font-size: 0.68rem;
+  }
+
+  .timeline-strip-wrap {
+    margin-bottom: 8px;
+  }
+
+  .timeline-segments {
+    height: 7px;
+  }
+
+  .timeline-next-row {
+    margin-top: 5px;
+    font-size: 0.7rem;
+  }
+
+  .cockpit-hero-stage {
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  .hr-gauge-wrap {
+    max-width: 204px;
+    margin: 0 auto 2px;
+    gap: 2px;
+  }
+
+  .gauge-zone-tag {
+    font-size: 0.64rem;
+    padding: 2px 9px;
+  }
+
+  .gauge-big-val {
+    font-size: 2.02rem;
+  }
+
+  .gauge-unit {
+    font-size: 0.72rem;
+  }
+
+  .gauge-sub-line {
+    font-size: 0.72rem;
+  }
+
+  .live-chart-panel {
+    padding: 7px 8px 4px;
+    border-radius: 13px;
+  }
+
+  .live-chart-panel .chart-svg {
+    max-height: 118px;
+  }
+
+  .live-chart-empty {
+    min-height: 74px;
+    padding: 10px;
+    font-size: 0.74rem;
+  }
+
+  .cockpit-tiles-3 {
+    gap: 7px;
+    margin-top: 8px;
+  }
+
+  .pace-hero-tile {
+    padding: 8px 10px;
+    gap: 3px;
+    border-radius: 14px;
+  }
+
+  .pace-hero-val {
+    font-size: 2.08rem;
+  }
+
+  .pace-hero-meta {
+    font-size: 0.68rem;
+    gap: 8px;
+  }
+
+  .control-tile {
+    padding: 9px 9px;
+    gap: 6px;
+    border-radius: 14px;
+  }
+
+  .tile-label {
+    font-size: 0.65rem;
+    gap: 4px;
+  }
+
+  .tile-meta {
+    font-size: 0.66rem;
+  }
+
+  .tile-main-row {
+    gap: 4px;
+    align-items: center;
+  }
+
+  .tile-value {
+    font-size: 1.56rem;
+  }
+
+  .tile-value span {
+    font-size: 0.7rem;
+    margin-left: 2px;
+  }
+
+  .incline-ramp-svg {
+    width: 52px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+
+  .tile-stepper {
+    gap: 6px;
+  }
+
+  .stepper-btn {
+    min-height: 44px;
+    font-size: 0.88rem;
+    border-radius: 11px;
+  }
+
+  .hr-status-pill {
+    padding: 8px 10px;
+    font-size: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .auto-control-toggle {
+    min-height: 50px;
+    padding: 9px 11px;
+    font-size: 0.8rem;
+    margin-top: 9px;
+    text-align: left;
+    border-radius: 14px;
+  }
+
+  .toggle-state-pill {
+    font-size: 0.66rem;
+    padding: 3px 8px;
+  }
+
+  .btn-lg {
+    min-height: 48px;
+    padding: 11px 13px;
+    font-size: 0.9rem;
+  }
+
+  .grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .grid-2 {
+    gap: 8px;
+  }
+
+  .input,
+  .select {
+    font-size: 16px;
+    padding: 9px 10px;
+  }
+
+  .step-card {
+    padding: 11px 10px;
+  }
+
+  .kpi-smart {
+    font-size: 1.24rem;
+  }
+
+  .sim-table {
+    display: block;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .bottom-nav {
+    padding: 0 8px;
+  }
+
+  .bottom-nav-inner {
+    padding: 5px 4px;
+    border-radius: 18px;
+    gap: 2px;
+  }
+
+  .nav-btn {
+    padding: 7px 2px;
+    font-size: 0.62rem;
+    gap: 3px;
+    border-radius: 13px;
+    white-space: nowrap;
+  }
+
+  .nav-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+@media (max-width: 440px) {
+  .topbar .ha-mini-controls {
+    display: none;
+  }
+}
+
+@media (max-width: 390px) {
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .tile-value {
+    font-size: 1.42rem;
+  }
+
+  .incline-ramp-svg {
+    width: 42px;
+    height: 20px;
+  }
 }
