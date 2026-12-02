@@ -235,6 +235,66 @@ body {
   gap: 4px;
 }
 
+.env-pill-lg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.77rem;
+  font-weight: 700;
+  background: rgba(255, 159, 28, 0.14);
+  border: 1px solid rgba(255, 159, 28, 0.42);
+  color: #fde68a;
+  box-shadow: 0 0 16px rgba(255, 159, 28, 0.18);
+  white-space: nowrap;
+}
+
+.auto-control-toggle {
+  width: 100%;
+  min-height: 50px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #d1fae5;
+  background: rgba(16, 225, 125, 0.14);
+  border: 1px solid rgba(16, 225, 125, 0.48);
+  box-shadow: 0 0 22px rgba(16, 225, 125, 0.18);
+  transition: background 0.18s, border-color 0.18s, box-shadow 0.18s, transform 0.08s;
+}
+
+.auto-control-toggle:active {
+  transform: scale(0.985);
+}
+
+.auto-control-toggle.is-manual {
+  color: #fef3c7;
+  background: rgba(255, 159, 28, 0.18);
+  border-color: rgba(255, 159, 28, 0.65);
+  box-shadow: 0 0 28px rgba(255, 159, 28, 0.28);
+}
+
+.toggle-state-pill {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+}
+
 .card-header {
   display: flex;
   align-items: center;

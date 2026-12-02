@@ -9,6 +9,7 @@ import {
   Bot,
   CheckCircle2,
   Download,
+  Hand,
   Heart,
   Home,
   ImagePlus,
@@ -234,6 +235,7 @@ export function App() {
   const [haLive, setHaLive] = useState<HaRoomLiveState | null>(null);
   const [haBusy, setHaBusy] = useState(false);
   const [haMsg, setHaMsg] = useState<string | null>(null);
+  const [autoControlEnabled, setAutoControlEnabled] = useState<boolean>(true);
 
   // Workout execution state
   const [workoutActive, setWorkoutActive] = useState(false);
@@ -259,6 +261,8 @@ export function App() {
   const lastSyncedLightStateRef = useRef<VisualAuraState | null>(null);
   const autoCoolTriggeredRef = useRef<boolean>(false);
   const envSamplesRef = useRef<Array<{ tempC?: number; humidityPct?: number; co2Ppm?: number }>>([]);
+  const autoControlRef = useRef<boolean>(true);
+  const haAutoLoadedRef = useRef<boolean>(false);
 
   const addLog = useCallback(
     (message: string, level: LogEntry['level'] = 'info') => {
@@ -313,6 +317,45 @@ export function App() {
   useEffect(() => {
     void checkHaStatus().then((st) => setHaStatus(st));
   }, []);
+
+  useEffect(() => {
+    if (
+      !haStatus?.reachable ||
+      !haSettings.enabled ||
+      haSettings.tempEntityId ||
+      haAutoLoadedRef.current
+    ) {
+      return;
+    }
+    haAutoLoadedRef.current = true;
+    void fetchHaEntities()
+      .then((list) => {
+        setHaEntities(list);
+        const pick = (pred: (e: HaEntityOption) => boolean) =>
+          list.find((e) => /camera da letto|hue color/i.test(e.name) && pred(e))?.entityId ||
+          list.find(pred)?.entityId ||
+          '';
+        setHaSettings((p) => ({
+          ...p,
+          tempEntityId:
+            p.tempEntityId ||
+            pick((e) => e.domain === 'sensor' && e.deviceClass === 'temperature'),
+          humidityEntityId:
+            p.humidityEntityId ||
+            pick((e) => e.domain === 'sensor' && e.deviceClass === 'humidity'),
+          co2EntityId:
+            p.co2EntityId ||
+            pick((e) => e.domain === 'sensor' && e.deviceClass === 'carbon_dioxide'),
+          lightEntityId:
+            p.lightEntityId || pick((e) => e.domain === 'light' && Boolean(e.supportsColor)),
+          climateEntityId:
+            p.climateEntityId || pick((e) => e.domain === 'climate'),
+          mediaEntityId:
+            p.mediaEntityId || pick((e) => e.domain === 'media_player'),
+        }));
+      })
+      .catch(() => {});
+  }, [haSettings.enabled, haSettings.tempEntityId, haStatus?.reachable]);
 
   useEffect(() => {
     if (!haStatus?.reachable || !haSettings.enabled) return;
@@ -585,6 +628,34 @@ export function App() {
     addLog('Allenamento fermato dall’utente', 'warn');
   };
 
+  const toggleAutoControl = useCallback(async () => {
+    const next = !autoControlRef.current;
+    autoControlRef.current = next;
+    setAutoControlEnabled(next);
+
+    if (!next) {
+      setHrStatusMsg('Controllo automatico SOSPESO — guida manuale libera');
+      addLog('Controllo automatico tapis SOSPESO (guida manuale libera)', 'warn');
+      return;
+    }
+
+    lastResumeWorkoutSecRef.current = workoutElapsedSecRef.current;
+    setHrCountdownSec(3);
+    const activeStep = steps[currentStepIdx];
+    const t = latestTelemetryRef.current;
+
+    if (workoutActive && t.status === 'running' && activeStep) {
+      if (activeStep.targetType === 'hr_zone') {
+        if (t.speedKmh > 0) setCommandedSpeedKmh(t.speedKmh);
+        setCommandedInclinePct(t.inclinationPct);
+      } else {
+        await applyStepTarget(activeStep, workoutElapsedSecRef.current);
+      }
+    }
+    setHrStatusMsg('Controllo automatico RIPRESO');
+    addLog('Controllo automatico tapis RIPRESO', 'info');
+  }, [addLog, applyStepTarget, currentStepIdx, steps, workoutActive]);
+
   const advanceToStep = useCallback(
     async (nextIdx: number) => {
       if (nextIdx >= steps.length) {
@@ -613,7 +684,11 @@ export function App() {
       setStepStartDistM(telemetry.totalDistanceM);
       setStepStartTimeS(telemetry.elapsedTimeS);
 
-      await applyStepTarget(nextStep, workoutElapsedSecRef.current);
+      if (autoControlRef.current) {
+        await applyStepTarget(nextStep, workoutElapsedSecRef.current);
+      } else {
+        addLog(`Blocco ${nextIdx + 1}/${steps.length} avviato in GUIDA MANUALE`, 'warn');
+      }
 
       playTransitionBeep(880, 180);
       void speakCue(
@@ -727,6 +802,7 @@ export function App() {
       }
 
       if (!step || step.targetType !== 'hr_zone') return;
+      if (!autoControlRef.current) return;
 
       setHrCountdownSec((prev) => {
         const nextVal = prev - timeStep;
@@ -1009,11 +1085,19 @@ export function App() {
               </div>
             </div>
           </div>
-          {tab !== 'run' && (
-            <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
-              <Play size={13} /> Corsa
-            </button>
-          )}
+          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+            {haStatus?.reachable && haSettings.enabled && haLive?.tempC !== undefined && (
+              <span className="env-pill-lg" title="Temperatura e umidità camera (Home Assistant)">
+                <Thermometer size={13} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C
+                {haLive.humidityPct !== undefined ? ` · ${Math.round(haLive.humidityPct)}%` : ''}
+              </span>
+            )}
+            {tab !== 'run' && (
+              <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
+                <Play size={13} /> Corsa
+              </button>
+            )}
+          </div>
         </header>
 
       <main className="main-content">
@@ -1513,15 +1597,22 @@ export function App() {
                       {currentStep.label}
                     </h2>
                   </div>
-                  <span
-                    className={`badge ${
-                      currentStep.targetType === 'pace' ? 'badge-pace' : 'badge-hr'
-                    }`}
-                  >
-                    {currentStep.targetType === 'pace'
-                      ? `Ritmo ${formatPace(currentStep.targetMin)}–${formatPace(currentStep.targetMax)}`
-                      : `${currentStep.zoneName || 'Zona FC'} · ${currentStep.targetMin}–${currentStep.targetMax}`}
-                  </span>
+                  <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                    {haStatus?.reachable && haSettings.enabled && haLive?.tempC !== undefined && (
+                      <span className="env-pill-lg" title="Temperatura stanza (Home Assistant)">
+                        <Thermometer size={13} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C
+                      </span>
+                    )}
+                    <span
+                      className={`badge ${
+                        currentStep.targetType === 'pace' ? 'badge-pace' : 'badge-hr'
+                      }`}
+                    >
+                      {currentStep.targetType === 'pace'
+                        ? `Ritmo ${formatPace(currentStep.targetMin)}–${formatPace(currentStep.targetMax)}`
+                        : `${currentStep.zoneName || 'Zona FC'} · ${currentStep.targetMin}–${currentStep.targetMax}`}
+                    </span>
+                  </div>
                 </div>
 
                 <WorkoutTimelineStrip
@@ -1647,9 +1738,29 @@ export function App() {
                 {currentStep.targetType === 'hr_zone' && (
                   <div className={`hr-status-pill ${hrZoneBadgeClass}`} style={{ marginTop: 10 }}>
                     <span>{hrStatusMsg}</span>
-                    {workoutActive && <span className="countdown-pill">Check {hrCountdownSec}s</span>}
+                    {workoutActive && autoControlEnabled && (
+                      <span className="countdown-pill">Check {hrCountdownSec}s</span>
+                    )}
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  className={`auto-control-toggle ${!autoControlEnabled ? 'is-manual' : ''}`}
+                  onClick={() => void toggleAutoControl()}
+                >
+                  <span className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+                    {autoControlEnabled ? <Zap size={17} /> : <Hand size={17} />}
+                    <span>
+                      {autoControlEnabled
+                        ? 'Controllo App ATTIVO — Tocca per guida manuale'
+                        : 'GUIDA MANUALE LIBERA — Tocca per riprendere Controllo App'}
+                    </span>
+                  </span>
+                  <span className="toggle-state-pill">
+                    {autoControlEnabled ? 'AUTO' : 'MANUALE'}
+                  </span>
+                </button>
 
                 <div className="row" style={{ marginTop: 12 }}>
                   {!workoutActive ? (
