@@ -29,12 +29,6 @@
   box-sizing: border-box;
 }
 
-html,
-body {
-  overflow-x: hidden;
-  overscroll-behavior-y: contain;
-}
-
 button,
 .btn,
 .stepper-btn,
@@ -72,6 +66,7 @@ body {
   max-width: 980px;
   margin: 0 auto;
   min-height: 100dvh;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
   padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px));
