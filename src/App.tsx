@@ -1579,25 +1579,30 @@ export function App() {
                     : 'state-pace'
                 }`}
               >
-                <div className="card-header" style={{ marginBottom: 8 }}>
-                  <div>
-                    <span
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        fontSize: '0.7rem',
-                        color: 'var(--muted)',
-                        letterSpacing: '0.06em',
-                      }}
-                    >
-                      BLOCCO {currentStepIdx + 1}/{steps.length} ·{' '}
-                      {(telemetry.totalDistanceM / 1000).toFixed(2)} KM ·{' '}
-                      {formatDuration(telemetry.elapsedTimeS)}
-                    </span>
-                    <h2 className="card-title" style={{ fontSize: '1.12rem', marginTop: 2 }}>
-                      {currentStep.label}
-                    </h2>
+                <div className="cockpit-header-bar">
+                  <h2 className="card-title cockpit-step-title">{currentStep.label}</h2>
+                  <div className="cockpit-header-stats">
+                    <div className="cockpit-stat-item">
+                      <span className="cockpit-stat-label">BLOCCO</span>
+                      <span className="cockpit-stat-value">
+                        {currentStepIdx + 1}/{steps.length}
+                      </span>
+                    </div>
+                    <div className="cockpit-stat-item">
+                      <span className="cockpit-stat-label">DISTANZA</span>
+                      <span className="cockpit-stat-value">
+                        {(telemetry.totalDistanceM / 1000).toFixed(2)}
+                        <span>km</span>
+                      </span>
+                    </div>
+                    <div className="cockpit-stat-item">
+                      <span className="cockpit-stat-label">TEMPO</span>
+                      <span className="cockpit-stat-value">
+                        {formatDuration(telemetry.elapsedTimeS)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                  <div className="row cockpit-header-badges">
                     {haStatus?.reachable && haSettings.enabled && haLive?.tempC !== undefined && (
                       <span className="env-pill-lg" title="Temperatura stanza (Home Assistant)">
                         <Thermometer size={13} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C

@@ -276,7 +276,7 @@ export function LiveHrGauge({
   workoutActive,
 }: LiveHrGaugeProps) {
   const cx = 120;
-  const cy = 112;
+  const cy = 104;
   const r = 84;
   const startDeg = -120;
   const endDeg = 120;
@@ -324,108 +324,110 @@ export function LiveHrGauge({
 
   return (
     <div className="hr-gauge-wrap">
-      <svg
-        viewBox="0 0 240 198"
-        className="hr-gauge-svg"
-        role="img"
-        aria-label="Indicatore frequenza cardiaca e zona"
-      >
-        <defs>
-          <linearGradient id="paceArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="#00e5ff" />
-            <stop offset="100%" stopColor="#c8ff00" />
-          </linearGradient>
-          <filter id="gaugeGlow" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="4" result="blur" />
-            <feMerge>
-              <feMergeNode in="blur" />
-              <feMergeNode in="SourceGraphic" />
-            </feMerge>
-          </filter>
-        </defs>
+      <div className={`gauge-zone-tag ${isHrMode ? hrZoneBadgeClass : 'pace'}`}>
+        {isHrMode && <Heart size={12} className={heartRateBpm > 0 ? 'heart-pulse' : ''} />}
+        <span>{statusText}</span>
+      </div>
 
-        {/* Track */}
-        <path
-          d={describeArc(cx, cy, r, startDeg, endDeg)}
-          fill="none"
-          stroke="rgba(255, 255, 255, 0.08)"
-          strokeWidth="12"
-          strokeLinecap="round"
-        />
+      <div className="hr-gauge-ring-box">
+        <svg
+          viewBox="0 0 240 176"
+          className="hr-gauge-svg"
+          role="img"
+          aria-label="Indicatore frequenza cardiaca e zona"
+        >
+          <defs>
+            <linearGradient id="paceArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#00e5ff" />
+              <stop offset="100%" stopColor="#c8ff00" />
+            </linearGradient>
+            <filter id="gaugeGlow" filterUnits="userSpaceOnUse" x="0" y="0" width="240" height="176">
+              <feGaussianBlur stdDeviation="4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
 
-        {/* Target HR Band */}
-        {isHrMode && (
+          {/* Track */}
           <path
-            d={describeArc(cx, cy, r, zoneStartDeg, zoneEndDeg)}
+            d={describeArc(cx, cy, r, startDeg, endDeg)}
             fill="none"
-            stroke="rgba(16, 185, 129, 0.42)"
-            strokeWidth="16"
-            strokeLinecap="butt"
-          />
-        )}
-
-        {/* Active Value Arc */}
-        {(isHrMode ? heartRateBpm > 0 : stepProgressPct > 0) && (
-          <path
-            d={describeArc(cx, cy, r, startDeg, valueDeg)}
-            fill="none"
-            stroke={isHrMode ? activeColor : 'url(#paceArcGrad)'}
+            stroke="rgba(255, 255, 255, 0.08)"
             strokeWidth="12"
             strokeLinecap="round"
-            filter="url(#gaugeGlow)"
           />
-        )}
 
-        {/* Live Marker Dot */}
-        {(isHrMode ? heartRateBpm > 0 : stepProgressPct > 0) && (
-          <circle
-            cx={marker.x}
-            cy={marker.y}
-            r="6.5"
-            fill="#ffffff"
-            stroke={activeColor}
-            strokeWidth="3.5"
-            filter="url(#gaugeGlow)"
-          />
-        )}
+          {/* Target HR Band */}
+          {isHrMode && (
+            <path
+              d={describeArc(cx, cy, r, zoneStartDeg, zoneEndDeg)}
+              fill="none"
+              stroke="rgba(16, 185, 129, 0.42)"
+              strokeWidth="16"
+              strokeLinecap="butt"
+            />
+          )}
 
-        {/* Scale Endpoints */}
-        <text x="34" y="168" fill="#64748b" fontSize="10" textAnchor="middle" fontFamily="JetBrains Mono, monospace">
-          {isHrMode ? `${hrMinScale}` : '0%'}
-        </text>
-        <text x="206" y="168" fill="#64748b" fontSize="10" textAnchor="middle" fontFamily="JetBrains Mono, monospace">
-          {isHrMode ? `${hrMaxScale}` : '100%'}
-        </text>
-      </svg>
+          {/* Active Value Arc */}
+          {(isHrMode ? heartRateBpm > 0 : stepProgressPct > 0) && (
+            <path
+              d={describeArc(cx, cy, r, startDeg, valueDeg)}
+              fill="none"
+              stroke={isHrMode ? activeColor : 'url(#paceArcGrad)'}
+              strokeWidth="12"
+              strokeLinecap="round"
+              filter="url(#gaugeGlow)"
+            />
+          )}
 
-      <div className="hr-gauge-center">
-        <div className={`gauge-zone-tag ${isHrMode ? hrZoneBadgeClass : 'pace'}`}>
-          {isHrMode && <Heart size={12} className={heartRateBpm > 0 ? 'heart-pulse' : ''} />}
-          <span>{statusText}</span>
-        </div>
+          {/* Live Marker Dot */}
+          {(isHrMode ? heartRateBpm > 0 : stepProgressPct > 0) && (
+            <circle
+              cx={marker.x}
+              cy={marker.y}
+              r="6.5"
+              fill="#ffffff"
+              stroke={activeColor}
+              strokeWidth="3.5"
+              filter="url(#gaugeGlow)"
+            />
+          )}
 
-        {isHrMode ? (
-          <>
+          {/* Scale Endpoints */}
+          <text x="34" y="164" fill="#64748b" fontSize="10" textAnchor="middle" fontFamily="JetBrains Mono, monospace">
+            {isHrMode ? `${hrMinScale}` : '0%'}
+          </text>
+          <text x="206" y="164" fill="#64748b" fontSize="10" textAnchor="middle" fontFamily="JetBrains Mono, monospace">
+            {isHrMode ? `${hrMaxScale}` : '100%'}
+          </text>
+        </svg>
+
+        <div className="hr-gauge-center">
+          {isHrMode ? (
             <div className="gauge-big-val">
               {heartRateBpm > 0 ? heartRateBpm : '--'}
               <span className="gauge-unit">bpm</span>
             </div>
-            <div className="gauge-sub-line">
-              {workoutActive && heartRateBpm > 0
-                ? `Trend ${hrTrendBpmPer10s >= 0 ? '↗ +' : '↘ '}${hrTrendBpmPer10s.toFixed(1)}/10s`
-                : `Target ${zoneLow}–${zoneHigh} bpm`}
-            </div>
-          </>
-        ) : (
-          <>
+          ) : (
             <div className="gauge-big-val">
               {livePaceSec > 0 ? formatPace(livePaceSec) : "--'--\""}
               <span className="gauge-unit">/km</span>
             </div>
-            <div className="gauge-sub-line">
-              FC {heartRateBpm > 0 ? `${heartRateBpm} bpm` : '--'} · Restano {remainingLabel}
-            </div>
-          </>
+          )}
+        </div>
+      </div>
+
+      <div className="gauge-sub-line">
+        {isHrMode ? (
+          workoutActive && heartRateBpm > 0 ? (
+            `Trend ${hrTrendBpmPer10s >= 0 ? '↗ +' : '↘ '}${hrTrendBpmPer10s.toFixed(1)}/10s`
+          ) : (
+            `Target ${zoneLow}–${zoneHigh} bpm`
+          )
+        ) : (
+          <>FC {heartRateBpm > 0 ? `${heartRateBpm} bpm` : '--'} · Restano {remainingLabel}</>
         )}
       </div>
     </div>

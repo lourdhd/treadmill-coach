@@ -771,6 +771,86 @@ body {
     0 20px 46px rgba(0, 0, 0, 0.54);
 }
 
+/* Enlarged Cockpit Header Bar */
+.cockpit-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.cockpit-step-title {
+  font-size: 1.22rem;
+  margin: 0;
+  white-space: nowrap;
+}
+
+.cockpit-header-stats {
+  flex: 1 1 280px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: rgba(6, 10, 18, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.cockpit-stat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  position: relative;
+}
+
+.cockpit-stat-item + .cockpit-stat-item::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 18%;
+  bottom: 18%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.cockpit-stat-label {
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.cockpit-stat-value {
+  font-family: var(--font-display);
+  font-size: 1.32rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cockpit-stat-value span {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 3px;
+}
+
+.cockpit-header-badges {
+  gap: 6px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
 /* Split Cockpit Hero Stage: Gauge Left + Overlaid Chart Right */
 .cockpit-hero-stage {
   display: grid;
@@ -781,6 +861,14 @@ body {
 }
 
 @media (max-width: 640px) {
+  .cockpit-header-stats {
+    order: 3;
+    flex-basis: 100%;
+    padding: 6px 8px;
+  }
+  .cockpit-stat-value {
+    font-size: 1.16rem;
+  }
   .cockpit-hero-stage {
     grid-template-columns: 1fr;
   }
@@ -896,10 +984,18 @@ body {
 
 /* Circular SVG Gauge */
 .hr-gauge-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 256px;
+  margin: 2px auto 6px;
+}
+
+.hr-gauge-ring-box {
   position: relative;
   width: 100%;
-  max-width: 264px;
-  margin: 4px auto 8px;
 }
 
 .hr-gauge-svg {
@@ -915,7 +1011,7 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding-top: 14px;
+  padding-top: 10px;
   text-align: center;
   pointer-events: none;
 }
@@ -924,13 +1020,13 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 9px;
+  padding: 3px 11px;
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 0.65rem;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.06em;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
   border: 1px solid transparent;
 }
 
@@ -972,11 +1068,12 @@ body {
 
 .gauge-big-val {
   font-family: var(--font-display);
-  font-size: 2.65rem;
+  font-size: 2.35rem;
   font-weight: 700;
   line-height: 1;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .gauge-unit {
@@ -988,9 +1085,10 @@ body {
 }
 
 .gauge-sub-line {
-  font-size: 0.74rem;
-  color: var(--muted);
-  margin-top: 5px;
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  margin-top: 0;
+  text-align: center;
   font-variant-numeric: tabular-nums;
 }
 
