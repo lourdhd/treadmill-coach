@@ -164,3 +164,28 @@ export async function controlHaMedia(
     body: JSON.stringify({ entityId, action }),
   });
 }
+
+export interface HaTreadmillTelemetryPayload {
+  status: 'idle' | 'running' | 'paused';
+  speedKmh: number;
+  inclinePct: number;
+  heartRateBpm: number;
+  paceLabel: string;
+  distanceKm: number;
+  elapsedS: number;
+  stepLabel: string;
+}
+
+export async function publishHaTreadmillTelemetry(
+  payload: HaTreadmillTelemetryPayload,
+): Promise<void> {
+  try {
+    await fetch('api/ha/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    // Ignore transient network errors so workouts are never interrupted
+  }
+}

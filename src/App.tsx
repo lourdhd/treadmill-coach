@@ -111,6 +111,7 @@ import {
   controlHaMedia,
   fetchHaEntities,
   fetchHaRoomState,
+  publishHaTreadmillTelemetry,
   restoreHaLight,
   syncHaZoneLight,
   type HaBridgeStatus,
@@ -381,6 +382,49 @@ export function App() {
       window.clearInterval(id);
     };
   }, [haSettings, haStatus?.reachable, workoutActive]);
+
+  const lastHaTelemetryPushRef = useRef<{ ts: number; sig: string }>({ ts: 0, sig: '' });
+  useEffect(() => {
+    if (!haStatus?.reachable || !haSettings.enabled) return;
+    const liveStatus: 'idle' | 'running' | 'paused' = !telemetry.connected
+      ? 'idle'
+      : telemetry.status === 'running'
+        ? 'running'
+        : telemetry.status === 'paused'
+          ? 'paused'
+          : 'idle';
+    const speedKmh = Number(telemetry.speedKmh.toFixed(1));
+    const inclinePct = Number(telemetry.inclinationPct.toFixed(1));
+    const sig = `${liveStatus}|${inclinePct}`;
+    const now = Date.now();
+    const prev = lastHaTelemetryPushRef.current;
+    if (sig === prev.sig && now - prev.ts < 2000) return;
+
+    lastHaTelemetryPushRef.current = { ts: now, sig };
+    const stepLabel = steps[currentStepIdx]?.label || '';
+    void publishHaTreadmillTelemetry({
+      status: liveStatus,
+      speedKmh,
+      inclinePct,
+      heartRateBpm: Math.round(telemetry.heartRateBpm),
+      paceLabel: telemetry.speedKmh > 0.5 ? `${formatPace(3600 / telemetry.speedKmh)}/km` : '--',
+      distanceKm: Number((telemetry.totalDistanceM / 1000).toFixed(2)),
+      elapsedS: Math.round(telemetry.elapsedTimeS),
+      stepLabel,
+    });
+  }, [
+    haStatus?.reachable,
+    haSettings.enabled,
+    telemetry.connected,
+    telemetry.status,
+    telemetry.speedKmh,
+    telemetry.inclinationPct,
+    telemetry.heartRateBpm,
+    telemetry.totalDistanceM,
+    telemetry.elapsedTimeS,
+    steps,
+    currentStepIdx,
+  ]);
 
   const refreshTtsStats = useCallback(async () => {
     setTtsUsage(getTtsUsage());

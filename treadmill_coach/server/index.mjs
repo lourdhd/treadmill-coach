@@ -537,6 +537,36 @@ async function handleHaApi(req, res, url) {
     }
   }
 
+  if (url.pathname === '/api/ha/telemetry' && req.method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const rawStatus = String(body.status || 'idle');
+      const normalizedStatus =
+        rawStatus === 'running' || rawStatus === 'paused' ? rawStatus : 'idle';
+      await haFetch('/api/states/sensor.treadmill_coach_live', {
+        method: 'POST',
+        body: JSON.stringify({
+          state: normalizedStatus,
+          attributes: {
+            friendly_name: 'Treadmill Coach Live',
+            icon: 'mdi:run-fast',
+            speed_kmh: Number(body.speedKmh) || 0,
+            incline_pct: Number(body.inclinePct) || 0,
+            heart_rate_bpm: Math.round(Number(body.heartRateBpm) || 0),
+            pace_label: String(body.paceLabel || '--'),
+            distance_km: Number(body.distanceKm) || 0,
+            elapsed_s: Math.round(Number(body.elapsedS) || 0),
+            step_label: String(body.stepLabel || ''),
+            updated_at: new Date().toISOString(),
+          },
+        }),
+      });
+      return sendJson(res, 200, { ok: true });
+    } catch (err) {
+      return sendJson(res, 502, { error: err.message });
+    }
+  }
+
   return sendJson(res, 404, { error: 'Not Found' });
 }
 
