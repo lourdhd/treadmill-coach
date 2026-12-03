@@ -607,6 +607,13 @@ export function App() {
   const pauseOrResumeWorkout = async () => {
     if (telemetry.status === 'running') {
       await sendPauseCommand();
+      playTransitionBeep(520, 140);
+      void speakCue(
+        'Allenamento in pausa.',
+        safety.voiceFeedback,
+        ttsSettings,
+        addLog,
+      );
       addLog('Allenamento in pausa', 'warn');
     } else {
       unlockAudioForMobile();
@@ -618,6 +625,13 @@ export function App() {
         await sendSpeedCommand(commandedSpeedKmh);
       }
       await sendInclineCommand(commandedInclinePct);
+      playTransitionBeep(880, 160);
+      void speakCue(
+        'Allenamento ripreso.',
+        safety.voiceFeedback,
+        ttsSettings,
+        addLog,
+      );
       addLog('Allenamento ripreso (protezione post-pausa 45s)', 'info');
     }
   };
@@ -1092,6 +1106,53 @@ export function App() {
     workoutActive,
   ]);
 
+  const isWorkoutPaused = workoutActive && telemetry.status !== 'running';
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+
+  const toggleFullscreen = useCallback(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => {});
+      else if (doc.webkitExitFullscreen) void doc.webkitExitFullscreen();
+    } else {
+      if (root.requestFullscreen) void root.requestFullscreen().catch(() => {});
+      else if (root.webkitRequestFullscreen) void root.webkitRequestFullscreen();
+    }
+  }, []);
+
+  // Anti-running-while-paused watchdog: alerts user if belt keeps moving > 1.5 km/h while workout is paused
+  useEffect(() => {
+    if (!isWorkoutPaused || telemetry.speedKmh < 1.5) return;
+    let firstTimer: number | null = null;
+    let repeatId: number | null = null;
+
+    const triggerAlert = () => {
+      playTransitionBeep(620, 220);
+      void speakCue(
+        "Attenzione: l'allenamento è in pausa. Tocca Riprendi.",
+        safety.voiceFeedback,
+        ttsSettings,
+        addLog,
+      );
+    };
+
+    firstTimer = window.setTimeout(() => {
+      triggerAlert();
+      repeatId = window.setInterval(triggerAlert, 25000);
+    }, 12000);
+
+    return () => {
+      if (firstTimer !== null) window.clearTimeout(firstTimer);
+      if (repeatId !== null) window.clearInterval(repeatId);
+    };
+  }, [isWorkoutPaused, telemetry.speedKmh, safety.voiceFeedback, ttsSettings, addLog]);
+
   return (
     <>
       <AmbientHaloCanvas
@@ -1116,12 +1177,18 @@ export function App() {
             <div className="brand-text">
               <h1>
                 Treadmill Coach
-                <span className={`status-chip ${telemetry.connected ? 'live' : ''}`}>
-                  {telemetry.connected
-                    ? telemetry.source === 'simulator'
-                      ? 'SIM'
-                      : 'LIVE'
-                    : 'STANDBY'}
+                <span
+                  className={`status-chip ${
+                    isWorkoutPaused ? 'paused' : telemetry.connected ? 'live' : ''
+                  }`}
+                >
+                  {isWorkoutPaused
+                    ? '⏸ PAUSA'
+                    : telemetry.connected
+                      ? telemetry.source === 'simulator'
+                        ? 'SIM'
+                        : 'LIVE'
+                      : 'STANDBY'}
                 </span>
               </h1>
               <div className="brand-sub">
@@ -1141,6 +1208,16 @@ export function App() {
                 {haLive.humidityPct !== undefined ? ` · ${Math.round(haLive.humidityPct)}%` : ''}
               </span>
             )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={toggleFullscreen}
+              title="Schermo intero"
+              aria-label="Attiva o disattiva schermo intero"
+              style={{ padding: '5px 9px', minWidth: 32 }}
+            >
+              ⛶
+            </button>
             {tab !== 'run' && (
               <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
                 <Play size={13} /> Corsa
@@ -1591,10 +1668,48 @@ export function App() {
               </div>
             </div>
 
+            {isInIframe && (
+              <div className="iframe-bt-banner">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <AlertTriangle size={16} color="#fbbf24" style={{ flexShrink: 0 }} />
+                  <span>
+                    Aperto dentro <strong>iframe Home Assistant</strong>: Web Bluetooth è bloccato dal browser.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => window.open(window.location.href, '_blank', 'noopener,noreferrer')}
+                >
+                  ⚡ Apri fuori da iframe (Attiva Bluetooth)
+                </button>
+              </div>
+            )}
+
             {!ftmsRef.current?.isSupported() && (
               <div className="alert alert-warn" style={{ padding: '7px 11px', fontSize: '0.78rem' }}>
                 Web Bluetooth non rilevato su questo browser: usa il <strong>Simulatore</strong> qui o{' '}
                 <strong>Chrome Android (HTTPS)</strong>.
+              </div>
+            )}
+
+            {isWorkoutPaused && (
+              <div className="paused-hero-banner" role="alert">
+                <div className="paused-hero-copy">
+                  <div className="paused-hero-title">⏸ ALLENAMENTO IN PAUSA</div>
+                  <div className="paused-hero-sub">
+                    {telemetry.speedKmh >= 1.5
+                      ? `⚠️ IL NASTRO STA CORRENDO A ${telemetry.speedKmh.toFixed(1)} km/h — AVANZAMENTO BLOCCHI E CONTROLLO AUTOMATICO FERMI!`
+                      : 'Avanzamento blocchi e controllo automatico sospesi'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn paused-resume-btn"
+                  onClick={pauseOrResumeWorkout}
+                >
+                  <Play size={18} /> RIPRENDI ALLENAMENTO
+                </button>
               </div>
             )}
 
@@ -1623,9 +1738,11 @@ export function App() {
             {currentStep && (
               <section
                 className={`card cockpit-card ${
-                  currentStep.targetType === 'hr_zone' && telemetry.heartRateBpm > 0
-                    ? `state-${hrZoneBadgeClass}`
-                    : 'state-pace'
+                  isWorkoutPaused
+                    ? 'state-paused'
+                    : currentStep.targetType === 'hr_zone' && telemetry.heartRateBpm > 0
+                      ? `state-${hrZoneBadgeClass}`
+                      : 'state-pace'
                 }`}
               >
                 <div className="cockpit-header-bar">
@@ -1687,6 +1804,7 @@ export function App() {
                     stepProgressPct={stepProgress.pct}
                     remainingLabel={stepProgress.remainingLabel}
                     workoutActive={workoutActive}
+                    isPaused={isWorkoutPaused}
                   />
                   <LiveTelemetryChart
                     samples={liveSamples}

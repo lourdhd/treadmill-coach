@@ -85,10 +85,24 @@ export class FtmsTreadmillClient {
 
     this.onLog('Ricerca tapis roulant FTMS (es. Adidas T24c)...', 'ble');
 
-    const device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [FTMS_SERVICE_UUID] }],
-      optionalServices: [FTMS_SERVICE_UUID, HEART_RATE_SERVICE_UUID],
-    });
+    let device: BluetoothDevice;
+    try {
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [FTMS_SERVICE_UUID] }],
+        optionalServices: [FTMS_SERVICE_UUID, HEART_RATE_SERVICE_UUID],
+      });
+    } catch (err) {
+      const msg = (err as Error)?.message || String(err);
+      if (/permissions policy|disallow|security/i.test(msg)) {
+        const inFrame = typeof window !== 'undefined' && window.self !== window.top;
+        throw new Error(
+          inFrame
+            ? 'Web Bluetooth bloccato dentro iframe Home Assistant: tocca "Apri fuori da iframe" o apri in Chrome Android.'
+            : 'Web Bluetooth bloccato dalla policy di sicurezza del browser/WebView. Apri in Chrome Android (HTTPS).',
+        );
+      }
+      throw err;
+    }
 
     this.device = device;
     this.loggedPacketSignatures.clear();

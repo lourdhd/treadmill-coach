@@ -239,6 +239,7 @@ interface LiveHrGaugeProps {
   stepProgressPct: number;
   remainingLabel: string;
   workoutActive: boolean;
+  isPaused?: boolean;
 }
 
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
@@ -274,6 +275,7 @@ export function LiveHrGauge({
   stepProgressPct,
   remainingLabel,
   workoutActive,
+  isPaused = false,
 }: LiveHrGaugeProps) {
   const cx = 120;
   const cy = 104;
@@ -310,22 +312,24 @@ export function LiveHrGauge({
         ? '#00e5ff'
         : '#ff2e63';
 
-  const statusText = !isHrMode
-    ? `RITMO TARGET ${formatPace(step.targetMin)}`
-    : heartRateBpm <= 0
-      ? 'ATTESA CARDIO'
-      : hrZoneBadgeClass === 'in-zone'
-        ? 'IN ZONA'
-        : hrZoneBadgeClass === 'low'
-          ? 'SOTTO ZONA'
-          : 'SOPRA ZONA';
+  const statusText = isPaused
+    ? '⏸ IN PAUSA'
+    : !isHrMode
+      ? `RITMO TARGET ${formatPace(step.targetMin)}`
+      : heartRateBpm <= 0
+        ? 'ATTESA CARDIO'
+        : hrZoneBadgeClass === 'in-zone'
+          ? 'IN ZONA'
+          : hrZoneBadgeClass === 'low'
+            ? 'SOTTO ZONA'
+            : 'SOPRA ZONA';
 
   const livePaceSec = speedKmh > 0.5 ? 3600 / speedKmh : 0;
 
   return (
     <div className="hr-gauge-wrap">
-      <div className={`gauge-zone-tag ${isHrMode ? hrZoneBadgeClass : 'pace'}`}>
-        {isHrMode && <Heart size={12} className={heartRateBpm > 0 ? 'heart-pulse' : ''} />}
+      <div className={`gauge-zone-tag ${isPaused ? 'paused' : isHrMode ? hrZoneBadgeClass : 'pace'}`}>
+        {!isPaused && isHrMode && <Heart size={12} className={heartRateBpm > 0 ? 'heart-pulse' : ''} />}
         <span>{statusText}</span>
       </div>
 
