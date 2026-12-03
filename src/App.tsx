@@ -16,6 +16,8 @@ import {
   Lightbulb,
   Lock,
   LogOut,
+  Maximize2,
+  Minimize2,
   Mountain,
   Music,
   Pause,
@@ -1120,8 +1122,22 @@ export function App() {
 
   const isWorkoutPaused = workoutActive && workoutPaused;
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const toggleFullscreen = useCallback(() => {
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
     const doc = document as Document & {
       webkitFullscreenElement?: Element | null;
       webkitExitFullscreen?: () => Promise<void> | void;
@@ -1129,14 +1145,42 @@ export function App() {
     const root = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
     };
+    const bodyEl = document.body as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
     if (doc.fullscreenElement || doc.webkitFullscreenElement) {
-      if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => {});
-      else if (doc.webkitExitFullscreen) void doc.webkitExitFullscreen();
-    } else {
-      if (root.requestFullscreen) void root.requestFullscreen().catch(() => {});
-      else if (root.webkitRequestFullscreen) void root.webkitRequestFullscreen();
+      try {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } catch {
+        // ignore exit errors
+      }
+      return;
     }
-  }, []);
+
+    const attempts: Array<() => Promise<void> | void> = [];
+    if (root.requestFullscreen) {
+      attempts.push(() => root.requestFullscreen({ navigationUI: 'hide' }));
+      attempts.push(() => root.requestFullscreen());
+    }
+    if (bodyEl.requestFullscreen) {
+      attempts.push(() => bodyEl.requestFullscreen());
+    }
+    if (root.webkitRequestFullscreen) {
+      attempts.push(() => root.webkitRequestFullscreen!());
+    }
+
+    for (const run of attempts) {
+      try {
+        await run();
+        return;
+      } catch {
+        // try next fallback
+      }
+    }
+    addLog('Schermo intero bloccato da questo browser/iframe: usa F11 o apri fuori da iframe.', 'warn');
+  }, [addLog]);
 
   // Anti-running-while-paused watchdog: alerts user if belt keeps moving > 1.5 km/h while workout is paused
   useEffect(() => {
@@ -1228,13 +1272,13 @@ export function App() {
             )}
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={toggleFullscreen}
-              title="Schermo intero"
+              className={`btn btn-sm fs-toggle-btn ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => void toggleFullscreen()}
+              title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
               aria-label="Attiva o disattiva schermo intero"
-              style={{ padding: '5px 9px', minWidth: 32 }}
             >
-              ⛶
+              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              <span className="fs-btn-label">{isFullscreen ? 'Esci' : 'Fullscreen'}</span>
             </button>
             {tab !== 'run' && (
               <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
