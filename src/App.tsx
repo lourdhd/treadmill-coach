@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  ArrowDown,
-  ArrowUp,
   Bluetooth,
   BluetoothConnected,
   Bot,
@@ -22,7 +20,6 @@ import {
   Music,
   Pause,
   Play,
-  Plus,
   RotateCcw,
   Settings,
   SkipForward,
@@ -30,9 +27,7 @@ import {
   Sparkles,
   Square,
   Thermometer,
-  Trash2,
   TrendingUp,
-  Upload,
   Volume2,
   Zap,
 } from 'lucide-react';
@@ -48,9 +43,11 @@ import type {
   LiveTelemetryPoint,
   LogEntry,
   SafetySettings,
+  SavedWorkout,
   TreadmillTelemetry,
   TtsSettings,
   TtsUsageStats,
+  WorkoutCategory,
   WorkoutSessionRecord,
   WorkoutStep,
   ZoneKey,
@@ -95,11 +92,18 @@ import {
   InclineRampGraphic,
   LiveHrGauge,
   LiveTelemetryChart,
-  WorkoutProfileBar,
   WorkoutTimelineStrip,
   type VisualAuraState,
 } from './components/LiveVisuals';
 import { CoachStudioView } from './components/CoachStudioView';
+import { WorkoutStudioView } from './components/WorkoutStudioView';
+import {
+  fetchRemoteWorkouts,
+  loadLocalWorkouts,
+  mergeWorkouts,
+  saveLocalWorkouts,
+  saveRemoteWorkouts,
+} from './services/workoutLibrary';
 import {
   buildSessionRecord,
   createSessionFromSimulation,
@@ -213,7 +217,22 @@ export function App() {
   const [parseError, setParseError] = useState<string | null>(null);
   const [geminiTesting, setGeminiTesting] = useState(false);
   const [geminiTestStatus, setGeminiTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Workout Library & Multi-Device Sync
+  const [savedWorkouts, setSavedWorkouts] = useState<SavedWorkout[]>(() => loadLocalWorkouts());
+  const [activeWorkoutId, setActiveWorkoutId] = useState<string | null>(() => {
+    const list = loadLocalWorkouts();
+    return list[0]?.id ?? null;
+  });
+  const [activeWorkoutName, setActiveWorkoutName] = useState<string>(() => {
+    const list = loadLocalWorkouts();
+    return list[0]?.name || 'Allenamento Attivo';
+  });
+  const [activeWorkoutCategory, setActiveWorkoutCategory] = useState<WorkoutCategory>(() => {
+    const list = loadLocalWorkouts();
+    return list[0]?.category || 'intervals';
+  });
+  const [librarySyncAvailable, setLibrarySyncAvailable] = useState(false);
 
   // Telemetry & device state
   const [telemetry, setTelemetry] = useState<TreadmillTelemetry>({
@@ -325,6 +344,27 @@ export function App() {
 
   useEffect(() => {
     void checkHaStatus().then((st) => setHaStatus(st));
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchRemoteWorkouts().then((remote) => {
+      if (cancelled || remote === null) return;
+      setLibrarySyncAvailable(true);
+      if (remote.length > 0) {
+        setSavedWorkouts((prev) => {
+          const merged = mergeWorkouts(prev, remote);
+          saveLocalWorkouts(merged);
+          return merged;
+        });
+      } else {
+        const local = loadLocalWorkouts();
+        void saveRemoteWorkouts(local);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -960,49 +1000,111 @@ export function App() {
   ]);
 
   // Screenshot parsing handler
-  const handleAnalyzeScreenshots = async () => {
+  const handleAnalyzeScreenshots = async (): Promise<boolean> => {
     setParseError(null);
     setParsing(true);
     try {
       const extracted = await parseWorkoutScreenshots(selectedFiles, aiSettings);
       setSteps(extracted);
       addLog(`Estratti ${extracted.length} blocchi dagli screenshot`, 'info');
+      return true;
     } catch (err) {
       setParseError((err as Error).message);
+      return false;
     } finally {
       setParsing(false);
     }
   };
 
-  const moveStep = (idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= steps.length) return;
-    const copy = [...steps];
-    const [removed] = copy.splice(idx, 1);
-    copy.splice(target, 0, removed);
-    setSteps(copy);
-  };
+  const persistLibrary = useCallback((next: SavedWorkout[]) => {
+    setSavedWorkouts(next);
+    saveLocalWorkouts(next);
+    void saveRemoteWorkouts(next).then((ok) => {
+      if (ok) setLibrarySyncAvailable(true);
+    });
+  }, []);
 
-  const updateStep = (id: string, patch: Partial<WorkoutStep>) => {
-    setSteps((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
-  };
+  const handleSelectWorkout = useCallback(
+    (w: SavedWorkout, goRun = false) => {
+      setSteps(w.steps);
+      setActiveWorkoutId(w.id);
+      setActiveWorkoutName(w.name);
+      setActiveWorkoutCategory(w.category);
+      setCurrentStepIdx(0);
+      if (goRun) setTab('run');
+    },
+    [],
+  );
 
-  const addEmptyStep = () => {
-    setSteps((prev) => [
-      ...prev,
-      {
-        id: `manual-${Date.now()}`,
-        phaseType: 'run',
-        label: 'Corsa',
-        durationType: 'distance',
-        durationValue: 0.5,
-        targetType: 'hr_zone',
-        targetMin: 143,
-        targetMax: 153,
-        zoneName: 'Zona 2',
-      },
-    ]);
-  };
+  const handleSaveWorkout = useCallback(
+    (
+      name: string,
+      category: WorkoutCategory,
+      stepsToSave: WorkoutStep[],
+      asNew = false,
+    ) => {
+      const trimmed = name.trim() || 'Allenamento senza nome';
+      const now = new Date().toISOString();
+      const clonedSteps = stepsToSave.map((s) => ({ ...s }));
+      if (!asNew && activeWorkoutId) {
+        const exists = savedWorkouts.some((w) => w.id === activeWorkoutId);
+        if (exists) {
+          const next = savedWorkouts.map((w) =>
+            w.id === activeWorkoutId
+              ? { ...w, name: trimmed, category, updatedAt: now, steps: clonedSteps }
+              : w,
+          );
+          setActiveWorkoutName(trimmed);
+          setActiveWorkoutCategory(category);
+          persistLibrary(next);
+          return;
+        }
+      }
+      const newId = `wk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const created: SavedWorkout = {
+        id: newId,
+        name: trimmed,
+        category,
+        updatedAt: now,
+        steps: clonedSteps,
+      };
+      setActiveWorkoutId(newId);
+      setActiveWorkoutName(trimmed);
+      setActiveWorkoutCategory(category);
+      persistLibrary([created, ...savedWorkouts]);
+    },
+    [activeWorkoutId, persistLibrary, savedWorkouts],
+  );
+
+  const handleDuplicateWorkout = useCallback(
+    (w: SavedWorkout) => {
+      const copy: SavedWorkout = {
+        ...w,
+        id: `wk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: `${w.name} (copia)`,
+        updatedAt: new Date().toISOString(),
+        steps: w.steps.map((s) => ({ ...s })),
+      };
+      persistLibrary([copy, ...savedWorkouts]);
+    },
+    [persistLibrary, savedWorkouts],
+  );
+
+  const handleDeleteWorkout = useCallback(
+    (id: string) => {
+      const next = savedWorkouts.filter((w) => w.id !== id);
+      if (activeWorkoutId === id) {
+        setActiveWorkoutId(next[0]?.id ?? null);
+      }
+      persistLibrary(next);
+    },
+    [activeWorkoutId, persistLibrary, savedWorkouts],
+  );
+
+  const handleUpdateActiveMeta = useCallback((name: string, category: WorkoutCategory) => {
+    setActiveWorkoutName(name);
+    setActiveWorkoutCategory(category);
+  }, []);
 
   const totalDistanceKm = useMemo(
     () =>
@@ -1289,293 +1391,40 @@ export function App() {
         </header>
 
       <main className="main-content">
-        {/* TAB 1: WORKOUT SETUP & SCREENSHOT PARSER */}
+        {/* TAB 1: WORKOUT STUDIO (LIBRARY, TEXT PARSER, BUILDER, SCREENSHOT AI) */}
         {tab === 'workout' && (
-          <>
-            <section className="card">
-              <div className="card-header">
-                <h2 className="card-title">
-                  <span className="icon-chip">
-                    <ImagePlus size={16} />
-                  </span>
-                  Carica Screenshot Allenamento
-                </h2>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setSteps(LORENZO_400M_INTERVALS_WORKOUT);
-                    setParseError(null);
-                  }}
-                >
-                  <Sparkles size={14} /> Carica Ripetute 400m
-                </button>
-              </div>
-
-              <div
-                className="upload-zone"
-                onClick={() => fileInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files || []);
-                    setSelectedFiles(files);
-                    setParseError(null);
-                  }}
-                />
-                <Upload size={24} color="#ff5722" style={{ marginBottom: 6 }} />
-                <div style={{ fontWeight: 600, fontSize: '0.92rem' }}>
-                  {selectedFiles.length > 0
-                    ? `${selectedFiles.length} screenshot selezionati`
-                    : 'Tocca per caricare 1 o più screenshot'}
-                </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: 4 }}>
-                  Supporta allenamenti lunghi su più schermate con deduplicazione automatica
-                </div>
-              </div>
-
-              {selectedFiles.length > 0 && (
-                <div className="row" style={{ marginTop: 12, alignItems: 'center' }}>
-                  <button
-                    className="btn btn-primary"
-                    disabled={parsing}
-                    onClick={handleAnalyzeScreenshots}
-                  >
-                    <Sparkles size={16} />
-                    {parsing ? 'Analisi Vision AI in corso...' : 'Estrai blocchi con Vision AI'}
-                  </button>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => setSelectedFiles([])}
-                  >
-                    Pulisci
-                  </button>
-                </div>
-              )}
-
-              {parseError && (
-                <div className="alert alert-warn" style={{ marginTop: 12 }}>
-                  <strong>Attenzione:</strong> {parseError}
-                </div>
-              )}
-
-              {!aiSettings.apiKey && (
-                <div className="alert alert-info" style={{ marginTop: 12 }}>
-                  Per estrarre automaticamente nuovi screenshot inserisci una API Key (Gemini o OpenAI) in{' '}
-                  <strong style={{ cursor: 'pointer', textDecoration: 'underline' }} onClick={() => setTab('settings')}>
-                    Impostazioni
-                  </strong>
-                  . Puoi comunque testare subito con il tuo allenamento precaricato!
-                </div>
-              )}
-            </section>
-
-            <section className="card">
-              <div className="card-header">
-                <h2 className="card-title">
-                  <span className="icon-chip cyan">
-                    <Activity size={16} />
-                  </span>
-                  Blocchi Allenamento ({steps.length})
-                </h2>
-                <span className="badge">
-                  {totalDistanceKm.toFixed(2)} km
-                </span>
-              </div>
-
-              <WorkoutProfileBar steps={steps} totalDistanceKm={totalDistanceKm} />
-
-              <div className="step-list">
-                {steps.map((step, idx) => (
-                  <div
-                    key={step.id}
-                    className={`step-card ${
-                      step.phaseType === 'warmup'
-                        ? 'warmup'
-                        : step.phaseType === 'cooldown'
-                          ? 'cooldown'
-                          : step.targetType === 'hr_zone'
-                            ? 'hr'
-                            : ''
-                    }`}
-                  >
-                    <div className="step-top">
-                      <div className="row" style={{ alignItems: 'center', gap: 8 }}>
-                        <span className="step-index-pill">#{idx + 1}</span>
-                        <input
-                          className="input"
-                          style={{ width: 160, padding: '5px 8px', fontWeight: 600 }}
-                          value={step.label}
-                          onChange={(e) => updateStep(step.id, { label: e.target.value })}
-                        />
-                        <span
-                          className={`badge ${
-                            step.targetType === 'pace' ? 'badge-pace' : 'badge-hr'
-                          }`}
-                        >
-                          {step.targetType === 'pace' ? 'Ritmo' : step.zoneName || 'Zona FC'}
-                        </span>
-                      </div>
-
-                      <div className="row" style={{ gap: 4 }}>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => moveStep(idx, -1)}
-                          disabled={idx === 0}
-                          title="Sposta su"
-                        >
-                          <ArrowUp size={13} />
-                        </button>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => moveStep(idx, 1)}
-                          disabled={idx === steps.length - 1}
-                          title="Sposta giù"
-                        >
-                          <ArrowDown size={13} />
-                        </button>
-                        <button
-                          className="btn btn-danger btn-sm"
-                          onClick={() => setSteps((p) => p.filter((s) => s.id !== step.id))}
-                          title="Elimina"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid-2">
-                      <div className="field">
-                        <label>Avanzamento</label>
-                        <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                          <select
-                            className="select"
-                            value={step.durationType}
-                            onChange={(e) =>
-                              updateStep(step.id, {
-                                durationType: e.target.value as 'distance' | 'time',
-                                durationValue: e.target.value === 'distance' ? 0.5 : 300,
-                              })
-                            }
-                          >
-                            <option value="distance">Distanza (km)</option>
-                            <option value="time">Tempo (sec)</option>
-                          </select>
-                          <input
-                            className="input"
-                            type="number"
-                            step={step.durationType === 'distance' ? '0.05' : '10'}
-                            value={step.durationValue}
-                            onChange={(e) =>
-                              updateStep(step.id, { durationValue: Number(e.target.value) })
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      <div className="field">
-                        <label>Tipo Target</label>
-                        <select
-                          className="select"
-                          value={step.targetType}
-                          onChange={(e) =>
-                            updateStep(step.id, {
-                              targetType: e.target.value as 'pace' | 'hr_zone',
-                              targetMin: e.target.value === 'pace' ? 330 : 143,
-                              targetMax: e.target.value === 'pace' ? 360 : 153,
-                            })
-                          }
-                        >
-                          <option value="pace">Ritmo (sec/km)</option>
-                          <option value="hr_zone">Zona FC (bpm)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid-2">
-                      <div className="field">
-                        <label>
-                          {step.targetType === 'pace'
-                            ? `Min / Veloce (${formatPace(step.targetMin)})`
-                            : 'FC Min (bpm)'}
-                        </label>
-                        <input
-                          className="input"
-                          type="number"
-                          value={step.targetMin}
-                          onChange={(e) =>
-                            updateStep(step.id, { targetMin: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-                      <div className="field">
-                        <label>
-                          {step.targetType === 'pace'
-                            ? `Max / Lento (${formatPace(step.targetMax)})`
-                            : 'FC Max (bpm)'}
-                        </label>
-                        <input
-                          className="input"
-                          type="number"
-                          value={step.targetMax}
-                          onChange={(e) =>
-                            updateStep(step.id, { targetMax: Number(e.target.value) })
-                          }
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="row" style={{ marginTop: 14, justifyContent: 'space-between' }}>
-                <button className="btn btn-secondary" onClick={addEmptyStep}>
-                  <Plus size={16} /> Aggiungi blocco
-                </button>
-                <div className="row" style={{ gap: 8 }}>
-                  {ttsSettings.provider === 'elevenlabs' &&
-                    ttsSettings.elevenLabsApiKey.trim() &&
-                    safety.voiceFeedback && (
-                      <button
-                        className="btn btn-secondary"
-                        disabled={ttsBusy}
-                        onClick={async () => {
-                          setTtsBusy(true);
-                          try {
-                            const res = await precacheWorkoutAudio(steps, ttsSettings);
-                            setTtsStatusMsg(
-                              `Pre-caricati ${res.generated} nuovi clip (${res.fromCache} già in cache, ${res.creditsSpent} crediti).`,
-                            );
-                            await refreshTtsStats();
-                          } catch (err) {
-                            setTtsStatusMsg((err as Error).message);
-                          } finally {
-                            setTtsBusy(false);
-                          }
-                        }}
-                      >
-                        <Volume2 size={16} />
-                        {workoutTtsEstimate && workoutTtsEstimate.toGenerate === 0
-                          ? 'Audio in cache'
-                          : `Pre-carica audio (~${workoutTtsEstimate?.estimatedCredits ?? 0} cr)`}
-                      </button>
-                    )}
-                  <button className="btn btn-secondary" onClick={() => setTab('simulation')}>
-                    <TrendingUp size={16} /> Simula
-                  </button>
-                  <button className="btn btn-primary" onClick={() => setTab('run')}>
-                    <Play size={16} /> Prepara &amp; Avvia Corsa
-                  </button>
-                </div>
-              </div>
-            </section>
-          </>
+          <WorkoutStudioView
+            steps={steps}
+            setSteps={setSteps}
+            totalDistanceKm={totalDistanceKm}
+            savedWorkouts={savedWorkouts}
+            activeWorkoutId={activeWorkoutId}
+            activeWorkoutName={activeWorkoutName}
+            activeWorkoutCategory={activeWorkoutCategory}
+            librarySyncAvailable={librarySyncAvailable}
+            onSelectWorkout={handleSelectWorkout}
+            onSaveWorkout={handleSaveWorkout}
+            onDuplicateWorkout={handleDuplicateWorkout}
+            onDeleteWorkout={handleDeleteWorkout}
+            onUpdateActiveMeta={handleUpdateActiveMeta}
+            aiSettings={aiSettings}
+            selectedFiles={selectedFiles}
+            setSelectedFiles={setSelectedFiles}
+            parsing={parsing}
+            parseError={parseError}
+            setParseError={setParseError}
+            onAnalyzeScreenshots={handleAnalyzeScreenshots}
+            ttsSettings={ttsSettings}
+            safety={safety}
+            ttsBusy={ttsBusy}
+            setTtsBusy={setTtsBusy}
+            setTtsStatusMsg={setTtsStatusMsg}
+            workoutTtsEstimate={workoutTtsEstimate}
+            refreshTtsStats={refreshTtsStats}
+            onGoRun={() => setTab('run')}
+            onGoSim={() => setTab('simulation')}
+            onGoSettings={() => setTab('settings')}
+          />
         )}
 
         {/* TAB 2: LIVE RUNNER HUD */}

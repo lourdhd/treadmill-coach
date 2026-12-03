@@ -2156,3 +2156,210 @@ body:-webkit-full-screen {
     height: 20px;
   }
 }
+
+/* ===================================================================== */
+/* Workout Studio (Library, Text Parser, Repeat Builder)                 */
+/* ===================================================================== */
+.studio-subtabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 15px;
+  background: var(--surface-recessed);
+  border: 1px solid var(--border);
+}
+
+.studio-subtab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 8px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 0.79rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.studio-subtab.active {
+  color: #fff;
+  background: linear-gradient(135deg, rgba(255, 77, 46, 0.25), rgba(255, 122, 24, 0.15));
+  border-color: rgba(255, 77, 46, 0.45);
+}
+
+.category-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.category-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.category-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.category-pill.active {
+  color: #fff;
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.48);
+}
+
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .library-grid {
+    grid-template-columns: 1fr;
+  }
+  .studio-subtabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.library-card {
+  background: rgba(10, 15, 25, 0.68);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.library-card.is-active {
+  border-color: rgba(200, 255, 0, 0.55);
+  box-shadow: 0 0 22px rgba(200, 255, 0, 0.12);
+}
+
+.library-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.library-cat-badge {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid;
+}
+
+.library-metrics {
+  font-family: var(--font-mono);
+  font-size: 0.69rem;
+  color: var(--muted);
+}
+
+.library-title {
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.library-notes {
+  font-size: 0.75rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.library-mini-bar {
+  display: flex;
+  gap: 2px;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.05);
+  margin-top: 2px;
+}
+
+.library-mini-bar span {
+  display: block;
+  height: 100%;
+  min-width: 3px;
+}
+
+.workout-text-editor {
+  width: 100%;
+  background: var(--surface-recessed);
+  color: #e2e8f0;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.workout-text-editor:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(255, 77, 46, 0.18);
+}
+
+.syntax-help-box {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 13px;
+  padding: 10px 12px;
+  font-size: 0.77rem;
+  line-height: 1.55;
+  color: #cbd5e1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.syntax-help-box code {
+  font-family: var(--font-mono);
+  background: rgba(0, 0, 0, 0.35);
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: #7dd3fc;
+}
+
+.text-error-list ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 0.77rem;
+  line-height: 1.45;
+}
+
+.repeat-builder-box {
+  background: rgba(14, 22, 38, 0.85);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  border-radius: 15px;
+  padding: 12px;
+}

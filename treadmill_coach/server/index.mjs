@@ -22,6 +22,9 @@ const HA_TOKEN = (process.env.HA_TOKEN || SUPERVISOR_TOKEN).trim();
 const HA_URL = (process.env.HA_URL || (SUPERVISOR_TOKEN ? 'http://supervisor/core' : ''))
   .trim()
   .replace(/\/+$/, '');
+const WORKOUTS_FILE = fsSync.existsSync('/data')
+  ? '/data/workouts.json'
+  : path.resolve(process.cwd(), '.workouts-local.json');
 
 function isTrustedIngress(req) {
   if (!req.headers['x-ingress-path']) return false;
@@ -691,6 +694,39 @@ const server = http.createServer(async (req, res) => {
       res.end('Accesso richiesto');
       return;
     }
+  }
+
+  if (url.pathname === '/api/workouts') {
+    if (req.method === 'GET') {
+      try {
+        const raw = await fs.readFile(WORKOUTS_FILE, 'utf8');
+        const parsed = JSON.parse(raw);
+        return sendJson(res, 200, {
+          workouts: Array.isArray(parsed?.workouts) ? parsed.workouts : [],
+          updatedAt: parsed?.updatedAt || null,
+        });
+      } catch {
+        return sendJson(res, 200, { workouts: [], updatedAt: null });
+      }
+    }
+    if (req.method === 'PUT') {
+      try {
+        const raw = await readBodyText(req, 512 * 1024);
+        const body = raw ? JSON.parse(raw) : {};
+        if (!Array.isArray(body.workouts)) {
+          return sendJson(res, 400, { error: 'workouts array richiesto' });
+        }
+        const payload = {
+          workouts: body.workouts,
+          updatedAt: new Date().toISOString(),
+        };
+        await fs.writeFile(WORKOUTS_FILE, JSON.stringify(payload, null, 2), 'utf8');
+        return sendJson(res, 200, { ok: true, count: body.workouts.length });
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message });
+      }
+    }
+    return sendJson(res, 405, { error: 'Method Not Allowed' });
   }
 
   if (url.pathname.startsWith('/api/ha/')) {

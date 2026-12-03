@@ -8,6 +8,23 @@ export type PaceStrategy = 'center' | 'slow' | 'fast';
 
 export type ZoneKey = 'z1' | 'z2' | 'z3' | 'z4' | 'z5';
 
+export type WorkoutCategory =
+  | 'intervals'
+  | 'easy_z2'
+  | 'progression'
+  | 'tempo'
+  | 'hills'
+  | 'custom';
+
+export interface SavedWorkout {
+  id: string;
+  name: string;
+  category: WorkoutCategory;
+  notes?: string;
+  updatedAt: string;
+  steps: WorkoutStep[];
+}
+
 export type ZoneStartSpeeds = Record<ZoneKey, number>;
 
 export interface WorkoutStep {

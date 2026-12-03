@@ -152,12 +152,16 @@ export const LORENZO_400M_INTERVALS_WORKOUT: WorkoutStep[] = [
   },
 ];
 
-const VISION_PROMPT = `Sei un parser esperto di schermate di allenamenti di corsa (app come Zepp, Amazfit, Garmin, Strava, Mi Fitness, Huawei Health).
+const VISION_PROMPT = `Sei un parser esperto di schermate di allenamenti di corsa (app come Runna, Zepp, Amazfit, Garmin, Strava, Mi Fitness, Huawei Health).
 Analizza gli screenshot forniti in ordine cronologico (dall'alto verso il basso) ed estrai TUTTI i blocchi dell'allenamento in un array JSON valido.
 
-REGOLE DI ESTRAZIONE:
-1. Se vengono forniti più screenshot con blocchi parziali o sovrapposti ai bordi, unisci l'elenco ed elimina i duplicati consecutivi identici.
-2. Per ogni blocco restituisci un oggetto con esattamente questi campi:
+REGOLE DI ESTRAZIONE CRITICHE:
+1. Rispetta ESATTAMENTE l'ordine numerato dall'alto verso il basso (1, 2, 3...). Se vengono forniti più screenshot con blocchi sovrapposti ai bordi, unisci l'elenco senza ripetere i blocchi già letti.
+2. ESPANSIONE RIPETUTE (es. "Ripeti x5", "Repeat x4"): se un riquadro/intestazione indica "Ripeti xN" e contiene blocchi al suo interno (es. Corsa 400m + Camminata 60s), DEVI espandere nell'array tutti gli N cicli completi in sequenza alternata (es. 5 volte -> 10 blocchi)! Non collassare mai una serie ripetuta in un solo blocco.
+3. Gestione frasi speciali:
+   - "Non più veloce di X:XX/km" -> targetType "pace", targetMin = X:XX in secondi, targetMax = targetMin + 15.
+   - "Camminata di riposo di Ns" / "Riposo Ns" -> phaseType "rest", durationType "time", durationValue = N, targetType "pace", targetMin = 720, targetMax = 720.
+4. Per ogni blocco restituisci un oggetto con esattamente questi campi:
    - "phaseType": "warmup" | "run" | "recovery" | "cooldown" | "rest"
      (es. "Riscaldamento" -> "warmup", "Corsa" -> "run", "Recupero" -> "recovery", "Defaticamento" -> "cooldown", "Riposo" -> "rest")
    - "label": stringa descrittiva breve in italiano (es. "Corsa", "Riscaldamento", "Recupero")
