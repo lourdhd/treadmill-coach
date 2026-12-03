@@ -249,6 +249,9 @@ export class FtmsTreadmillClient {
     if ((flags & 0x0001) === 0 && offset + 2 <= data.byteLength) {
       const rawSpeed = data.getUint16(offset, true);
       update.speedKmh = Math.round((rawSpeed / 100) * 10) / 10;
+      if (update.speedKmh >= 0.5) {
+        update.status = 'running';
+      }
       offset += 2;
     }
 
@@ -415,18 +418,26 @@ export class FtmsTreadmillClient {
 
   public async startOrResume(): Promise<void> {
     return this.enqueueCommand(async () => {
-      if (!this.hasControl) await this.writeControlPoint([0x00]);
-      await this.writeControlPoint([0x07]);
+      try {
+        if (!this.hasControl) await this.writeControlPoint([0x00]);
+        await this.writeControlPoint([0x07]);
+        this.onLog('Comando FTMS: Avvia / Riprendi (0x07)', 'ble');
+      } catch (err) {
+        this.onLog(`Avviso comando FTMS Start/Resume: ${(err as Error).message}`, 'warn');
+      }
       this.onTelemetry({ status: 'running' });
-      this.onLog('Comando FTMS: Avvia / Riprendi (0x07)', 'ble');
     });
   }
 
   public async pause(): Promise<void> {
     return this.enqueueCommand(async () => {
-      await this.writeControlPoint([0x08, 0x02]);
+      try {
+        await this.writeControlPoint([0x08, 0x02]);
+        this.onLog('Comando FTMS: Pausa (0x08 0x02)', 'ble');
+      } catch (err) {
+        this.onLog(`Avviso comando FTMS Pausa: ${(err as Error).message}`, 'warn');
+      }
       this.onTelemetry({ status: 'paused' });
-      this.onLog('Comando FTMS: Pausa (0x08 0x02)', 'ble');
     });
   }
 

@@ -245,6 +245,7 @@ export function App() {
 
   // Workout execution state
   const [workoutActive, setWorkoutActive] = useState(false);
+  const [workoutPaused, setWorkoutPaused] = useState(false);
   const [workoutCompleted, setWorkoutCompleted] = useState(false);
   const [currentStepIdx, setCurrentStepIdx] = useState(0);
   const [stepStartDistM, setStepStartDistM] = useState(0);
@@ -393,11 +394,13 @@ export function App() {
     if (!haStatus?.reachable || !haSettings.enabled) return;
     const liveStatus: 'idle' | 'running' | 'paused' = !telemetry.connected
       ? 'idle'
-      : telemetry.status === 'running'
-        ? 'running'
-        : telemetry.status === 'paused'
-          ? 'paused'
-          : 'idle';
+      : workoutActive && workoutPaused
+        ? 'paused'
+        : workoutActive || telemetry.status === 'running' || telemetry.speedKmh >= 0.5
+          ? 'running'
+          : telemetry.status === 'paused'
+            ? 'paused'
+            : 'idle';
     const speedKmh = Number(telemetry.speedKmh.toFixed(1));
     const inclinePct = Number(telemetry.inclinationPct.toFixed(1));
     const sig = `${liveStatus}|${inclinePct}`;
@@ -427,6 +430,8 @@ export function App() {
     telemetry.heartRateBpm,
     telemetry.totalDistanceM,
     telemetry.elapsedTimeS,
+    workoutActive,
+    workoutPaused,
     steps,
     currentStepIdx,
   ]);
@@ -589,7 +594,9 @@ export function App() {
     stableZoneTicksRef.current = 0;
     lastResumeWorkoutSecRef.current = null;
     setHrTrendBpmPer10s(0);
+    setWorkoutPaused(false);
     setWorkoutActive(true);
+    setTelemetry((prev) => ({ ...prev, status: 'running' }));
 
     const first = steps[0];
     await sendStartCommand();
@@ -605,7 +612,8 @@ export function App() {
   };
 
   const pauseOrResumeWorkout = async () => {
-    if (telemetry.status === 'running') {
+    if (!workoutPaused) {
+      setWorkoutPaused(true);
       await sendPauseCommand();
       playTransitionBeep(520, 140);
       void speakCue(
@@ -620,6 +628,8 @@ export function App() {
       hrSamplesRef.current = [];
       lastResumeWorkoutSecRef.current = workoutElapsedSecRef.current;
       setHrCountdownSec(safety.hrCheckIntervalSec);
+      setWorkoutPaused(false);
+      setTelemetry((prev) => ({ ...prev, status: 'running' }));
       await sendStartCommand();
       if (commandedSpeedKmh > 0) {
         await sendSpeedCommand(commandedSpeedKmh);
@@ -673,6 +683,7 @@ export function App() {
   );
 
   const stopWorkout = async () => {
+    setWorkoutPaused(false);
     setWorkoutActive(false);
     finalizeAndSaveSession(false);
     if (haSettings.lightEntityId && haLightSnapshotRef.current) {
@@ -707,7 +718,7 @@ export function App() {
     const activeStep = steps[currentStepIdx];
     const t = latestTelemetryRef.current;
 
-    if (workoutActive && t.status === 'running' && activeStep) {
+    if (workoutActive && !workoutPaused && activeStep) {
       if (activeStep.targetType === 'hr_zone') {
         if (t.speedKmh > 0) setCommandedSpeedKmh(t.speedKmh);
         setCommandedInclinePct(t.inclinationPct);
@@ -717,11 +728,12 @@ export function App() {
     }
     setHrStatusMsg('Controllo automatico RIPRESO');
     addLog('Controllo automatico tapis RIPRESO', 'info');
-  }, [addLog, applyStepTarget, currentStepIdx, steps, workoutActive]);
+  }, [addLog, applyStepTarget, currentStepIdx, steps, workoutActive, workoutPaused]);
 
   const advanceToStep = useCallback(
     async (nextIdx: number) => {
       if (nextIdx >= steps.length) {
+        setWorkoutPaused(false);
         setWorkoutActive(false);
         setWorkoutCompleted(true);
         finalizeAndSaveSession(true);
@@ -781,7 +793,7 @@ export function App() {
 
   // Collect HR samples whenever telemetry updates during active run
   useEffect(() => {
-    if (!workoutActive || telemetry.status !== 'running' || telemetry.heartRateBpm <= 0) return;
+    if (!workoutActive || workoutPaused || telemetry.heartRateBpm <= 0) return;
     const tSec =
       telemetry.source === 'simulator'
         ? telemetry.elapsedTimeS
@@ -796,11 +808,11 @@ export function App() {
     }
     const { trendBpmPer10s } = computeSmoothedHrAndTrend(samples);
     setHrTrendBpmPer10s(trendBpmPer10s);
-  }, [telemetry.elapsedTimeS, telemetry.heartRateBpm, telemetry.source, telemetry.status, workoutActive]);
+  }, [telemetry.elapsedTimeS, telemetry.heartRateBpm, telemetry.source, workoutActive, workoutPaused]);
 
   // Check block completion on telemetry updates
   useEffect(() => {
-    if (!workoutActive || telemetry.status !== 'running') return;
+    if (!workoutActive || workoutPaused) return;
     const step = steps[currentStepIdx];
     if (!step) return;
 
@@ -822,14 +834,14 @@ export function App() {
     stepStartTimeS,
     steps,
     telemetry.elapsedTimeS,
-    telemetry.status,
     telemetry.totalDistanceM,
     workoutActive,
+    workoutPaused,
   ]);
 
   // Closed-loop PD + Feed-Forward + Incline-Assist HR Zone controller tick
   useEffect(() => {
-    if (!workoutActive || telemetry.status !== 'running') return;
+    if (!workoutActive || workoutPaused) return;
     const step = steps[currentStepIdx];
 
     const timer = window.setInterval(() => {
@@ -941,8 +953,8 @@ export function App() {
     simTimeScale,
     steps,
     telemetry.source,
-    telemetry.status,
     workoutActive,
+    workoutPaused,
   ]);
 
   // Screenshot parsing handler
@@ -1106,7 +1118,7 @@ export function App() {
     workoutActive,
   ]);
 
-  const isWorkoutPaused = workoutActive && telemetry.status !== 'running';
+  const isWorkoutPaused = workoutActive && workoutPaused;
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
 
   const toggleFullscreen = useCallback(() => {
@@ -1195,7 +1207,13 @@ export function App() {
                 <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
                 <span>
                   {telemetry.connected
-                    ? `${telemetry.deviceName} · ${telemetry.status.toUpperCase()}`
+                    ? `${telemetry.deviceName} · ${
+                        isWorkoutPaused
+                          ? 'PAUSA'
+                          : workoutActive
+                            ? 'IN CORSA'
+                            : telemetry.status.toUpperCase()
+                      }`
                     : 'Adidas T24c · Pronto'}
                 </span>
               </div>
@@ -1656,6 +1674,7 @@ export function App() {
                     <button
                       className="btn btn-danger btn-sm"
                       onClick={() => {
+                        setWorkoutPaused(false);
                         setWorkoutActive(false);
                         if (telemetry.source === 'ftms') ftmsRef.current?.disconnect();
                         if (telemetry.source === 'simulator') simRef.current?.disconnect();
@@ -1951,7 +1970,7 @@ export function App() {
                         style={{ flex: 1 }}
                         onClick={pauseOrResumeWorkout}
                       >
-                        {telemetry.status === 'running' ? (
+                        {!workoutPaused ? (
                           <>
                             <Pause size={18} /> Pausa
                           </>
