@@ -56,7 +56,7 @@ import type {
 import { FtmsTreadmillClient } from './services/ftmsBluetooth';
 import { TreadmillSimulator } from './services/treadmillSimulator';
 import {
-  SAMPLE_WORKOUT_FROM_SCREENSHOT,
+  LORENZO_400M_INTERVALS_WORKOUT,
   parseWorkoutScreenshots,
   testGeminiApiKey,
 } from './services/visionParser';
@@ -174,10 +174,15 @@ export function App() {
   const [tab, setTab] = useState<Tab>('workout');
   const [steps, setSteps] = useState<WorkoutStep[]>(() => {
     try {
+      if (!localStorage.getItem('tc_autoload_400m_20261203')) {
+        localStorage.setItem('tc_autoload_400m_20261203', '1');
+        localStorage.setItem('tc_workout_steps', JSON.stringify(LORENZO_400M_INTERVALS_WORKOUT));
+        return LORENZO_400M_INTERVALS_WORKOUT;
+      }
       const raw = localStorage.getItem('tc_workout_steps');
-      return raw ? (JSON.parse(raw) as WorkoutStep[]) : SAMPLE_WORKOUT_FROM_SCREENSHOT;
+      return raw ? (JSON.parse(raw) as WorkoutStep[]) : LORENZO_400M_INTERVALS_WORKOUT;
     } catch {
-      return SAMPLE_WORKOUT_FROM_SCREENSHOT;
+      return LORENZO_400M_INTERVALS_WORKOUT;
     }
   });
 
@@ -1159,11 +1164,11 @@ export function App() {
                 <button
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    setSteps(SAMPLE_WORKOUT_FROM_SCREENSHOT);
+                    setSteps(LORENZO_400M_INTERVALS_WORKOUT);
                     setParseError(null);
                   }}
                 >
-                  <Sparkles size={14} /> Carica esempio allegato
+                  <Sparkles size={14} /> Carica Ripetute 400m
                 </button>
               </div>
 

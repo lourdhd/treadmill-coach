@@ -60,6 +60,98 @@ export const SAMPLE_WORKOUT_FROM_SCREENSHOT: WorkoutStep[] = [
   },
 ];
 
+function make400mSeries(seriesNum: 1 | 2): WorkoutStep[] {
+  const out: WorkoutStep[] = [];
+  for (let i = 1; i <= 5; i++) {
+    out.push({
+      id: `l400-s${seriesNum}-run-${i}`,
+      phaseType: 'run',
+      label: `Ripetuta 400m (S${seriesNum} ${i}/5)`,
+      durationType: 'distance',
+      durationValue: 0.4,
+      targetType: 'pace',
+      targetMin: 270, // 4'30"/km
+      targetMax: 290, // 4'50"/km -> centro 4'40"/km
+      inclinePct: 0,
+    });
+    out.push({
+      id: `l400-s${seriesNum}-rest-${i}`,
+      phaseType: 'rest',
+      label: `Camminata riposo (S${seriesNum} ${i}/5)`,
+      durationType: 'time',
+      durationValue: 60,
+      targetType: 'pace',
+      targetMin: 720,
+      targetMax: 720,
+      inclinePct: 0,
+    });
+  }
+  return out;
+}
+
+/**
+ * Lorenzo's Ripetute da 400 metri (25 blocchi)
+ */
+export const LORENZO_400M_INTERVALS_WORKOUT: WorkoutStep[] = [
+  {
+    id: 'l400-warmup',
+    phaseType: 'warmup',
+    label: 'Riscaldamento',
+    durationType: 'distance',
+    durationValue: 2.0,
+    targetType: 'pace',
+    targetMin: 370, // 6'10"/km
+    targetMax: 385, // 6'25"/km
+    inclinePct: 0,
+  },
+  {
+    id: 'l400-rest-90',
+    phaseType: 'rest',
+    label: 'Camminata di riposo (90s)',
+    durationType: 'time',
+    durationValue: 90,
+    targetType: 'pace',
+    targetMin: 720,
+    targetMax: 720,
+    inclinePct: 0,
+  },
+  ...make400mSeries(1),
+  {
+    id: 'l400-rest-between',
+    phaseType: 'rest',
+    label: 'Camminata di riposo (Tra serie)',
+    durationType: 'time',
+    durationValue: 60,
+    targetType: 'pace',
+    targetMin: 720,
+    targetMax: 720,
+    inclinePct: 0,
+  },
+  ...make400mSeries(2),
+  {
+    id: 'l400-rest-pre-cool',
+    phaseType: 'rest',
+    label: 'Camminata di riposo',
+    durationType: 'time',
+    durationValue: 60,
+    targetType: 'pace',
+    targetMin: 720,
+    targetMax: 720,
+    inclinePct: 0,
+  },
+  {
+    id: 'l400-cooldown',
+    phaseType: 'cooldown',
+    label: 'Defaticamento (1.5 km)',
+    durationType: 'distance',
+    durationValue: 1.5,
+    targetType: 'pace',
+    targetMin: 370, // 6'10"/km
+    targetMax: 385, // 6'25"/km
+    inclinePct: 0,
+  },
+];
+
 const VISION_PROMPT = `Sei un parser esperto di schermate di allenamenti di corsa (app come Zepp, Amazfit, Garmin, Strava, Mi Fitness, Huawei Health).
 Analizza gli screenshot forniti in ordine cronologico (dall'alto verso il basso) ed estrai TUTTI i blocchi dell'allenamento in un array JSON valido.
 
