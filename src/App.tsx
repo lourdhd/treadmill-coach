@@ -624,8 +624,26 @@ export function App() {
     workoutElapsedSecRef.current = 0;
     hrSamplesRef.current =
       telemetry.heartRateBpm > 0 ? [{ timeSec: 0, bpm: telemetry.heartRateBpm }] : [];
-    liveSamplesRef.current = [];
-    setLiveSamples([]);
+    simRef.current?.consumeSnapshots();
+    const first = steps[0];
+    const initialPoint: LiveTelemetryPoint[] = first
+      ? [
+          {
+            timeSec: telemetry.source === 'simulator' ? telemetry.elapsedTimeS : 0,
+            distanceM: telemetry.totalDistanceM,
+            heartRateBpm: telemetry.heartRateBpm,
+            speedKmh: telemetry.speedKmh,
+            inclinePct: telemetry.inclinationPct,
+            stepIdx: 0,
+            stepLabel: first.label,
+            targetType: first.targetType,
+            targetMin: first.targetMin,
+            targetMax: first.targetMax,
+          },
+        ]
+      : [];
+    liveSamplesRef.current = initialPoint;
+    setLiveSamples(initialPoint);
     sessionStartedAtRef.current = new Date().toISOString();
     envSamplesRef.current = [];
     autoCoolTriggeredRef.current = false;
@@ -643,7 +661,6 @@ export function App() {
     setWorkoutActive(true);
     setTelemetry((prev) => ({ ...prev, status: 'running' }));
 
-    const first = steps[0];
     await sendStartCommand();
     await applyStepTarget(first, 0);
     playTransitionBeep(880, 180);
@@ -905,20 +922,67 @@ export function App() {
       }
 
       if (step) {
-        const pt: LiveTelemetryPoint = {
-          timeSec: t.source === 'simulator' ? t.elapsedTimeS : workoutElapsedSecRef.current,
-          distanceM: t.totalDistanceM,
-          heartRateBpm: t.heartRateBpm,
-          speedKmh: t.speedKmh,
-          inclinePct: t.inclinationPct,
-          stepIdx: currentStepIdx,
-          stepLabel: step.label,
-          targetType: step.targetType,
-          targetMin: step.targetMin,
-          targetMax: step.targetMax,
-        };
-        liveSamplesRef.current = [...liveSamplesRef.current, pt];
-        setLiveSamples(liveSamplesRef.current);
+        const lastTime =
+          liveSamplesRef.current.length > 0
+            ? liveSamplesRef.current[liveSamplesRef.current.length - 1].timeSec
+            : -1;
+
+        if (t.source === 'simulator') {
+          const snaps = simRef.current?.consumeSnapshots() ?? [];
+          if (snaps.length > 0) {
+            const newPts: LiveTelemetryPoint[] = snaps
+              .filter((s) => s.elapsedTimeS > lastTime)
+              .map((s) => ({
+                timeSec: s.elapsedTimeS,
+                distanceM: s.totalDistanceM,
+                heartRateBpm: s.heartRateBpm,
+                speedKmh: s.speedKmh,
+                inclinePct: s.inclinationPct,
+                stepIdx: currentStepIdx,
+                stepLabel: step.label,
+                targetType: step.targetType,
+                targetMin: step.targetMin,
+                targetMax: step.targetMax,
+              }));
+            if (newPts.length > 0) {
+              liveSamplesRef.current = [...liveSamplesRef.current, ...newPts];
+              setLiveSamples(liveSamplesRef.current);
+            }
+          } else if (t.elapsedTimeS > lastTime) {
+            const pt: LiveTelemetryPoint = {
+              timeSec: t.elapsedTimeS,
+              distanceM: t.totalDistanceM,
+              heartRateBpm: t.heartRateBpm,
+              speedKmh: t.speedKmh,
+              inclinePct: t.inclinationPct,
+              stepIdx: currentStepIdx,
+              stepLabel: step.label,
+              targetType: step.targetType,
+              targetMin: step.targetMin,
+              targetMax: step.targetMax,
+            };
+            liveSamplesRef.current = [...liveSamplesRef.current, pt];
+            setLiveSamples(liveSamplesRef.current);
+          }
+        } else {
+          const tSec = workoutElapsedSecRef.current;
+          if (tSec > lastTime) {
+            const pt: LiveTelemetryPoint = {
+              timeSec: tSec,
+              distanceM: t.totalDistanceM,
+              heartRateBpm: t.heartRateBpm,
+              speedKmh: t.speedKmh,
+              inclinePct: t.inclinationPct,
+              stepIdx: currentStepIdx,
+              stepLabel: step.label,
+              targetType: step.targetType,
+              targetMin: step.targetMin,
+              targetMax: step.targetMax,
+            };
+            liveSamplesRef.current = [...liveSamplesRef.current, pt];
+            setLiveSamples(liveSamplesRef.current);
+          }
+        }
       }
 
       if (!step || step.targetType !== 'hr_zone') return;
@@ -1453,8 +1517,18 @@ export function App() {
 
               {haStatus?.reachable &&
                 haSettings.enabled &&
-                (haLive?.humidityPct !== undefined || haLive?.co2Ppm !== undefined) && (
+                (haLive?.tempC !== undefined ||
+                  haLive?.humidityPct !== undefined ||
+                  haLive?.co2Ppm !== undefined) && (
                   <div className="env-pills-row">
+                    {haLive?.tempC !== undefined && (
+                      <span
+                        className="env-pill env-pill-readable temp"
+                        title="Temperatura stanza (Home Assistant)"
+                      >
+                        <Thermometer size={13} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C
+                      </span>
+                    )}
                     {haLive?.humidityPct !== undefined && (
                       <span className="env-pill env-pill-readable" title="Umidità stanza">
                         💧 {Math.round(haLive.humidityPct)}%
@@ -1660,11 +1734,6 @@ export function App() {
                     </div>
                   </div>
                   <div className="row cockpit-header-badges">
-                    {haStatus?.reachable && haSettings.enabled && haLive?.tempC !== undefined && (
-                      <span className="env-pill-lg" title="Temperatura stanza (Home Assistant)">
-                        <Thermometer size={13} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C
-                      </span>
-                    )}
                     <span
                       className={`badge ${
                         currentStep.targetType === 'pace' ? 'badge-pace' : 'badge-hr'

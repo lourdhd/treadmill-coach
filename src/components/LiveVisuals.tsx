@@ -522,8 +522,8 @@ export function LiveTelemetryChart({
   compact = false,
 }: LiveTelemetryChartProps) {
   const geom = useMemo(() => {
-    const W = 520;
-    const H = compact ? 185 : 210;
+    const W = 460;
+    const H = compact ? 228 : 210;
     const padL = 34;
     const padR = 34;
     const padT = 14;
@@ -568,29 +568,51 @@ export function LiveTelemetryChart({
     const ySpd = (spd: number) =>
       padT + (1 - (spd - minSpd) / Math.max(1, maxSpd - minSpd)) * plotH;
 
-    const stride = samples.length > 260 ? Math.ceil(samples.length / 260) : 1;
-    const sampled: LiveTelemetryPoint[] = [];
-    for (let i = 0; i < samples.length; i += stride) {
-      sampled.push(samples[i]);
+    const maxBins = 420;
+    let sampled: LiveTelemetryPoint[];
+    if (samples.length <= maxBins) {
+      sampled = samples;
+    } else {
+      const innerCount = samples.length - 2;
+      const bucketCount = maxBins - 2;
+      sampled = [samples[0]];
+      for (let b = 0; b < bucketCount; b += 1) {
+        const start = 1 + Math.floor((b * innerCount) / bucketCount);
+        const end = 1 + Math.floor(((b + 1) * innerCount) / bucketCount);
+        const sliceEnd = Math.max(start + 1, end);
+        const bucket = samples.slice(start, sliceEnd);
+        const mid = bucket[Math.floor(bucket.length / 2)];
+        const posHrs = bucket.filter((s) => s.heartRateBpm > 0);
+        const avgHr = posHrs.length
+          ? posHrs.reduce((acc, s) => acc + s.heartRateBpm, 0) / posHrs.length
+          : 0;
+        sampled.push({
+          ...mid,
+          timeSec: bucket.reduce((acc, s) => acc + s.timeSec, 0) / bucket.length,
+          distanceM: bucket.reduce((acc, s) => acc + s.distanceM, 0) / bucket.length,
+          heartRateBpm: avgHr,
+          speedKmh: bucket.reduce((acc, s) => acc + s.speedKmh, 0) / bucket.length,
+          inclinePct: bucket.reduce((acc, s) => acc + s.inclinePct, 0) / bucket.length,
+        });
+      }
+      sampled.push(samples[samples.length - 1]);
     }
-    const last = samples[samples.length - 1];
-    if (sampled[sampled.length - 1] !== last) sampled.push(last);
 
     const hrPts = sampled.filter((s) => s.heartRateBpm > 0);
     const hrPath = hrPts
-      .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xOf(p.timeSec).toFixed(1)},${yHr(p.heartRateBpm).toFixed(1)}`)
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xOf(p.timeSec).toFixed(2)},${yHr(p.heartRateBpm).toFixed(2)}`)
       .join(' ');
     const hrArea =
       hrPts.length >= 2
-        ? `${hrPath} L${xOf(hrPts[hrPts.length - 1].timeSec).toFixed(1)},${(H - padB).toFixed(1)} L${xOf(hrPts[0].timeSec).toFixed(1)},${(H - padB).toFixed(1)} Z`
+        ? `${hrPath} L${xOf(hrPts[hrPts.length - 1].timeSec).toFixed(2)},${(H - padB).toFixed(2)} L${xOf(hrPts[0].timeSec).toFixed(2)},${(H - padB).toFixed(2)} Z`
         : '';
 
     const spdPath = sampled
-      .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xOf(p.timeSec).toFixed(1)},${ySpd(p.speedKmh).toFixed(1)}`)
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'}${xOf(p.timeSec).toFixed(2)},${ySpd(p.speedKmh).toFixed(2)}`)
       .join(' ');
     const spdArea =
       sampled.length >= 2
-        ? `${spdPath} L${xOf(sampled[sampled.length - 1].timeSec).toFixed(1)},${(H - padB).toFixed(1)} L${xOf(sampled[0].timeSec).toFixed(1)},${(H - padB).toFixed(1)} Z`
+        ? `${spdPath} L${xOf(sampled[sampled.length - 1].timeSec).toFixed(2)},${(H - padB).toFixed(2)} L${xOf(sampled[0].timeSec).toFixed(2)},${(H - padB).toFixed(2)} Z`
         : '';
 
     const lastHrPt = hrPts[hrPts.length - 1];
@@ -737,6 +759,8 @@ export function LiveTelemetryChart({
               stroke="#38bdf8"
               strokeWidth="2.4"
               strokeLinecap="round"
+              strokeLinejoin="round"
+              shapeRendering="geometricPrecision"
               filter="url(#neonBlueGlow)"
             />
           )}
@@ -749,6 +773,8 @@ export function LiveTelemetryChart({
               stroke="#ff2e63"
               strokeWidth="2.8"
               strokeLinecap="round"
+              strokeLinejoin="round"
+              shapeRendering="geometricPrecision"
               filter="url(#neonRedGlow)"
             />
           )}

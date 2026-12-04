@@ -1,5 +1,5 @@
 name: "Treadmill Coach FTMS"
-version: "1.7.0"
+version: "1.7.1"
 slug: "treadmill_coach"
 description: "Coach FTMS per Adidas T24c con controllo zona cardio, sensori stanza Home Assistant e Hue RGB sync"
 url: "https://github.com/lourdhd/treadmill-coach"

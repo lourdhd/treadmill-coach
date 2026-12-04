@@ -1,6 +1,14 @@
 import type { LogCallback, TelemetryCallback } from './ftmsBluetooth';
 import { clamp, computeCalibratedSteadyHr } from './hrController';
 
+export interface SimSampleSnapshot {
+  elapsedTimeS: number;
+  totalDistanceM: number;
+  heartRateBpm: number;
+  speedKmh: number;
+  inclinationPct: number;
+}
+
 export class TreadmillSimulator {
   private timer: number | null = null;
   private speedKmh = 0;
@@ -14,6 +22,7 @@ export class TreadmillSimulator {
   private heartRateBpm = 72;
   private timeScale = 1;
   private status: 'idle' | 'running' | 'paused' | 'stopped' = 'idle';
+  private pendingSnapshots: SimSampleSnapshot[] = [];
 
   private onTelemetry: TelemetryCallback;
   private onLog: LogCallback;
@@ -33,6 +42,7 @@ export class TreadmillSimulator {
     this.slowHr = 72;
     this.heartRateBpm = 72;
     this.status = 'idle';
+    this.pendingSnapshots = [];
 
     this.onTelemetry({
       connected: true,
@@ -58,6 +68,7 @@ export class TreadmillSimulator {
       this.timer = null;
     }
     this.status = 'idle';
+    this.pendingSnapshots = [];
     this.onTelemetry({
       connected: false,
       source: 'none',
@@ -73,6 +84,13 @@ export class TreadmillSimulator {
 
   public getTimeScale(): number {
     return this.timeScale;
+  }
+
+  public consumeSnapshots(): SimSampleSnapshot[] {
+    if (this.pendingSnapshots.length === 0) return [];
+    const copy = [...this.pendingSnapshots];
+    this.pendingSnapshots = [];
+    return copy;
   }
 
   public startOrResume(): void {
@@ -95,6 +113,7 @@ export class TreadmillSimulator {
     this.status = 'stopped';
     this.speedKmh = 0;
     this.targetInclinationPct = 0;
+    this.pendingSnapshots = [];
     this.onTelemetry({ status: 'stopped', speedKmh: 0 });
     this.onLog('Simulatore: Fermato', 'info');
   }
@@ -134,6 +153,17 @@ export class TreadmillSimulator {
       this.heartRateBpm = Math.round(
         clamp(0.74 * this.fastHr + 0.26 * this.slowHr + noise, 65, 200),
       );
+
+      this.pendingSnapshots.push({
+        elapsedTimeS: this.elapsedTimeS,
+        totalDistanceM: Math.round(this.totalDistanceM),
+        heartRateBpm: this.heartRateBpm,
+        speedKmh: Math.round(this.speedKmh * 10) / 10,
+        inclinationPct: Math.round(this.inclinationPct * 10) / 10,
+      });
+      if (this.pendingSnapshots.length > 120) {
+        this.pendingSnapshots.shift();
+      }
     } else {
       const incDelta = clamp(this.targetInclinationPct - this.inclinationPct, -0.4, 0.4);
       this.inclinationPct += incDelta;
