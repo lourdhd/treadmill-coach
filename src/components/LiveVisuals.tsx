@@ -523,7 +523,7 @@ export function LiveTelemetryChart({
 }: LiveTelemetryChartProps) {
   const geom = useMemo(() => {
     const W = 460;
-    const H = compact ? 228 : 210;
+    const H = compact ? 204 : 210;
     const padL = 34;
     const padR = 34;
     const padT = 14;

@@ -1870,25 +1870,26 @@ export function App() {
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  className={`auto-control-toggle ${!autoControlEnabled ? 'is-manual' : ''}`}
-                  onClick={() => void toggleAutoControl()}
-                >
-                  <span className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
-                    {autoControlEnabled ? <Zap size={17} /> : <Hand size={17} />}
-                    <span>
-                      {autoControlEnabled
-                        ? 'Controllo App ATTIVO — Tocca per guida manuale'
-                        : 'GUIDA MANUALE LIBERA — Tocca per riprendere Controllo App'}
+                <div className="cockpit-action-row">
+                  <button
+                    type="button"
+                    className={`auto-control-toggle auto-control-inline ${!autoControlEnabled ? 'is-manual' : ''}`}
+                    onClick={() => void toggleAutoControl()}
+                    title={
+                      autoControlEnabled
+                        ? 'Controllo App attivo — tocca per passare a guida manuale'
+                        : 'Guida manuale attiva — tocca per riprendere il controllo App'
+                    }
+                  >
+                    <span className="row" style={{ gap: 7, alignItems: 'center', flexWrap: 'nowrap' }}>
+                      {autoControlEnabled ? <Zap size={17} /> : <Hand size={17} />}
+                      <span>{autoControlEnabled ? 'Controllo App' : 'Guida Manuale'}</span>
                     </span>
-                  </span>
-                  <span className="toggle-state-pill">
-                    {autoControlEnabled ? 'AUTO' : 'MANUALE'}
-                  </span>
-                </button>
+                    <span className="toggle-state-pill">
+                      {autoControlEnabled ? 'AUTO' : 'MAN'}
+                    </span>
+                  </button>
 
-                <div className="row" style={{ marginTop: 12 }}>
                   {!workoutActive ? (
                     <button
                       className="btn btn-primary btn-lg"

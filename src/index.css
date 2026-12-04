@@ -202,9 +202,37 @@ body:-webkit-full-screen {
   gap: 12px;
 }
 
+.app-shell.run-view {
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+}
+
 .app-shell.run-view .main-content {
-  padding-top: 10px;
-  gap: 10px;
+  padding: 8px 14px 6px;
+  gap: 8px;
+}
+
+.app-shell.run-view .cockpit-card {
+  padding: 12px 14px;
+}
+
+.app-shell.run-view .timeline-strip-wrap {
+  margin-bottom: 8px;
+}
+
+.app-shell.run-view .cockpit-tiles-3 {
+  margin-top: 9px;
+}
+
+.app-shell.run-view .ha-runner-btn {
+  min-height: 52px;
+  padding: 10px 14px;
+}
+
+.app-shell.run-view .bottom-nav {
+  position: static;
+  margin-top: auto;
+  padding: 4px 14px 2px;
+  pointer-events: auto;
 }
 
 .app-shell.run-view .paused-hero-banner {
@@ -358,6 +386,24 @@ body:-webkit-full-screen {
   background: rgba(0, 0, 0, 0.35);
   border: 1px solid rgba(255, 255, 255, 0.16);
   flex-shrink: 0;
+}
+
+.cockpit-action-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 10px;
+  flex-wrap: nowrap;
+}
+
+.auto-control-inline {
+  width: auto;
+  margin-top: 0;
+  min-height: 52px;
+  padding: 10px 14px;
+  flex: 0 0 auto;
+  min-width: 215px;
+  white-space: nowrap;
 }
 
 .card-header {
@@ -1042,6 +1088,14 @@ body:-webkit-full-screen {
   }
   .cockpit-hero-stage {
     grid-template-columns: 1fr;
+  }
+  .cockpit-action-row {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .auto-control-inline {
+    flex: 1 1 100%;
+    min-width: 0;
   }
 }
 
