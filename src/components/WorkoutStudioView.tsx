@@ -11,6 +11,7 @@ import {
   HelpCircle,
   ImagePlus,
   Layers,
+  Mountain,
   Play,
   Plus,
   Repeat,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import type {
   AiSettings,
+  RouteGuideMode,
   SafetySettings,
   SavedWorkout,
   TtsSettings,
@@ -30,6 +32,12 @@ import type {
   WorkoutStep,
 } from '../types/workout';
 import { formatPace } from '../services/hrController';
+import {
+  ROMA_OSTIA_2024_ROUTE,
+  buildRouteWorkoutSteps,
+  parseGpxXml,
+  type ParsedGpxRoute,
+} from '../utils/gpxRouteParser';
 import {
   EXAMPLE_TEXT_400M,
   formatWorkoutToText,
@@ -41,9 +49,9 @@ import {
   getCategoryMeta,
 } from '../services/workoutLibrary';
 import { precacheWorkoutAudio } from '../services/ttsService';
-import { WorkoutProfileBar } from './LiveVisuals';
+import { RouteElevationPreview, WorkoutProfileBar } from './LiveVisuals';
 
-type StudioSubTab = 'library' | 'text' | 'builder' | 'vision';
+type StudioSubTab = 'library' | 'route' | 'text' | 'builder' | 'vision';
 
 interface WorkoutStudioViewProps {
   steps: WorkoutStep[];
@@ -143,6 +151,68 @@ export function WorkoutStudioView({
   const [repRestLabel, setRepRestLabel] = useState('Camminata riposo');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const gpxInputRef = useRef<HTMLInputElement | null>(null);
+
+  // GPX Route importer state
+  const [activeRoute, setActiveRoute] = useState<ParsedGpxRoute>(ROMA_OSTIA_2024_ROUTE);
+  const [gpxError, setGpxError] = useState<string | null>(null);
+  const [routeStartKm, setRouteStartKm] = useState(0);
+  const [routeEndKm, setRouteEndKm] = useState(ROMA_OSTIA_2024_ROUTE.totalDistanceKm);
+  const [routeGuideMode, setRouteGuideMode] = useState<RouteGuideMode>('gap_pace');
+  const [routeBasePaceMin, setRouteBasePaceMin] = useState(5);
+  const [routeBasePaceSec, setRouteBasePaceSec] = useState(15);
+  const [routeHrMin, setRouteHrMin] = useState(143);
+  const [routeHrMax, setRouteHrMax] = useState(153);
+  const [routeHrZone, setRouteHrZone] = useState('Zona 2');
+  const [routeDownhillMode, setRouteDownhillMode] = useState<'zero' | 'offset1'>('offset1');
+  const [routeSegLenKm, setRouteSegLenKm] = useState(0.5);
+  const [routeWorkoutName, setRouteWorkoutName] = useState('Roma-Ostia 2024');
+
+  const routePreview = useMemo(
+    () =>
+      buildRouteWorkoutSteps(activeRoute, {
+        startKm: routeStartKm,
+        endKm: routeEndKm,
+        segmentLengthKm: routeSegLenKm,
+        guideMode: routeGuideMode,
+        basePaceSecPerKm: routeBasePaceMin * 60 + routeBasePaceSec,
+        hrMinBpm: routeHrMin,
+        hrMaxBpm: routeHrMax,
+        hrZoneName: routeHrZone,
+        downhillMode: routeDownhillMode,
+        maxInclinePct: safety.maxInclinePct,
+      }),
+    [
+      activeRoute,
+      routeBasePaceMin,
+      routeBasePaceSec,
+      routeDownhillMode,
+      routeEndKm,
+      routeGuideMode,
+      routeHrMax,
+      routeHrMin,
+      routeHrZone,
+      routeSegLenKm,
+      routeStartKm,
+      safety.maxInclinePct,
+    ],
+  );
+
+  const handleLoadGpxFile = async (file: File | undefined) => {
+    if (!file) return;
+    setGpxError(null);
+    try {
+      const xml = await file.text();
+      const parsed = parseGpxXml(xml, file.name.replace(/\.gpx$/i, ''));
+      setActiveRoute(parsed);
+      setRouteStartKm(0);
+      setRouteEndKm(parsed.totalDistanceKm);
+      setRouteWorkoutName(parsed.name);
+      notify(`Percorso "${parsed.name}" caricato (${parsed.totalDistanceKm.toFixed(2)} km).`);
+    } catch (err) {
+      setGpxError((err as Error).message);
+    }
+  };
 
   const parsedText = useMemo(() => parseWorkoutText(textInput), [textInput]);
 
@@ -320,6 +390,13 @@ export function WorkoutStudioView({
           </button>
           <button
             type="button"
+            className={`studio-subtab ${subTab === 'route' ? 'active' : ''}`}
+            onClick={() => setSubTab('route')}
+          >
+            <Mountain size={14} /> Percorso GPX
+          </button>
+          <button
+            type="button"
             className={`studio-subtab ${subTab === 'text' ? 'active' : ''}`}
             onClick={() => setSubTab('text')}
           >
@@ -472,7 +549,307 @@ export function WorkoutStudioView({
           </div>
         )}
 
-        {/* SUBTAB 2: IMPORTAZIONE DA TESTO DETERMINISTICA */}
+        {/* SUBTAB 2: PERCORSO GPX & ALTIMETRIA */}
+        {subTab === 'route' && (
+          <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <strong style={{ fontSize: '0.96rem' }}>{activeRoute.name}</strong>
+                <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                  Carica qualsiasi file <code>.gpx</code> (Strava, Garmin, Komoot, Wikiloc) per replicare salite e falsopiani sul tapis.
+                </div>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <input
+                  ref={gpxInputRef}
+                  type="file"
+                  accept=".gpx,application/gpx+xml,text/xml"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    void handleLoadGpxFile(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => gpxInputRef.current?.click()}
+                >
+                  <Upload size={14} /> Carica file .GPX
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setActiveRoute(ROMA_OSTIA_2024_ROUTE);
+                    setRouteStartKm(0);
+                    setRouteEndKm(ROMA_OSTIA_2024_ROUTE.totalDistanceKm);
+                    setRouteWorkoutName('Roma-Ostia 2024');
+                    setGpxError(null);
+                  }}
+                >
+                  <Mountain size={14} /> Roma-Ostia 2024
+                </button>
+              </div>
+            </div>
+
+            {gpxError && <div className="alert alert-error">{gpxError}</div>}
+
+            <div className="profile-kpi-strip" style={{ marginBottom: 0 }}>
+              <div className="profile-kpi-pill">
+                <span>Tratto selezionato</span>
+                <strong>{routePreview.stats.distanceKm.toFixed(2)} km</strong>
+              </div>
+              <div className="profile-kpi-pill">
+                <span>Dislivello D+ / D-</span>
+                <strong>
+                  +{routePreview.stats.gainM}m / -{routePreview.stats.lossM}m
+                </strong>
+              </div>
+              <div className="profile-kpi-pill">
+                <span>Max Tapis · Blocchi</span>
+                <strong>
+                  {routePreview.stats.maxInclinePct.toFixed(1)}% · {routePreview.stats.blockCount}
+                </strong>
+              </div>
+            </div>
+
+            <RouteElevationPreview
+              route={activeRoute}
+              startKm={routeStartKm}
+              endKm={routeEndKm}
+            />
+
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setRouteStartKm(0);
+                  setRouteEndKm(activeRoute.totalDistanceKm);
+                }}
+              >
+                Tutto ({activeRoute.totalDistanceKm.toFixed(1)} km)
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setRouteStartKm(0);
+                  setRouteEndKm(Math.min(10, activeRoute.totalDistanceKm));
+                }}
+              >
+                Primi 10 km
+              </button>
+              {activeRoute.name.toLowerCase().includes('roma') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setRouteStartKm(8);
+                    setRouteEndKm(Math.min(16, activeRoute.totalDistanceKm));
+                  }}
+                >
+                  Salita Camping (8–16 km)
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const s = Math.max(0, Math.round((activeRoute.totalDistanceKm - 10) * 10) / 10);
+                  setRouteStartKm(s);
+                  setRouteEndKm(activeRoute.totalDistanceKm);
+                }}
+              >
+                Ultimi 10 km
+              </button>
+            </div>
+
+            <div className="grid-3">
+              <div className="field">
+                <label>Da km</label>
+                <input
+                  type="number"
+                  className="input"
+                  min={0}
+                  max={Math.max(0, activeRoute.totalDistanceKm - 0.5)}
+                  step={0.5}
+                  value={routeStartKm}
+                  onChange={(e) => setRouteStartKm(Number(e.target.value) || 0)}
+                />
+              </div>
+              <div className="field">
+                <label>A km</label>
+                <input
+                  type="number"
+                  className="input"
+                  min={0.5}
+                  max={activeRoute.totalDistanceKm}
+                  step={0.5}
+                  value={routeEndKm}
+                  onChange={(e) =>
+                    setRouteEndKm(Number(e.target.value) || activeRoute.totalDistanceKm)
+                  }
+                />
+              </div>
+              <div className="field">
+                <label>Risoluzione tratti</label>
+                <select
+                  className="select"
+                  value={routeSegLenKm}
+                  onChange={(e) => setRouteSegLenKm(Number(e.target.value))}
+                >
+                  <option value={0.3}>Alta (300 m)</option>
+                  <option value={0.5}>Bilanciata (500 m)</option>
+                  <option value={0.8}>Fluida (800 m)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="field">
+              <label>Modalità controllo velocità durante il percorso</label>
+              <div className="route-mode-grid">
+                {[
+                  { id: 'gap_pace' as const, label: 'Ritmo GAP', sub: 'Adatta in salita' },
+                  { id: 'pace' as const, label: 'Ritmo Fisso', sub: 'Passo costante' },
+                  { id: 'hr_zone' as const, label: 'Zona FC', sub: 'Auto battiti' },
+                  { id: 'incline_only' as const, label: 'Solo Pendenza', sub: 'Velocità libera' },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`route-mode-btn ${routeGuideMode === m.id ? 'active' : ''}`}
+                    onClick={() => setRouteGuideMode(m.id)}
+                  >
+                    <strong>{m.label}</strong>
+                    <span>{m.sub}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid-3">
+              {(routeGuideMode === 'pace' || routeGuideMode === 'gap_pace') && (
+                <>
+                  <div className="field">
+                    <label>Ritmo base (min)</label>
+                    <input
+                      type="number"
+                      className="input"
+                      min={3}
+                      max={11}
+                      value={routeBasePaceMin}
+                      onChange={(e) => setRouteBasePaceMin(Number(e.target.value) || 5)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Ritmo base (sec)</label>
+                    <input
+                      type="number"
+                      className="input"
+                      min={0}
+                      max={59}
+                      step={5}
+                      value={routeBasePaceSec}
+                      onChange={(e) => setRouteBasePaceSec(Number(e.target.value) || 0)}
+                    />
+                  </div>
+                </>
+              )}
+
+              {routeGuideMode === 'hr_zone' && (
+                <>
+                  <div className="field">
+                    <label>Zona FC</label>
+                    <input
+                      className="input"
+                      value={routeHrZone}
+                      onChange={(e) => setRouteHrZone(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label>FC Min–Max (bpm)</label>
+                    <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                      <input
+                        type="number"
+                        className="input"
+                        value={routeHrMin}
+                        onChange={(e) => setRouteHrMin(Number(e.target.value) || 140)}
+                      />
+                      <input
+                        type="number"
+                        className="input"
+                        value={routeHrMax}
+                        onChange={(e) => setRouteHrMax(Number(e.target.value) || 155)}
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="field">
+                <label>Gestione discese (T24c min 0%)</label>
+                <select
+                  className="select"
+                  value={routeDownhillMode}
+                  onChange={(e) => setRouteDownhillMode(e.target.value as 'zero' | 'offset1')}
+                >
+                  <option value="offset1">Piano +1.0% · Discesa 0.0%</option>
+                  <option value="zero">Piano 0.0% · Discesa 0.0%</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="grid-2">
+              <div className="field">
+                <label>Nome percorso in Libreria</label>
+                <input
+                  className="input"
+                  value={routeWorkoutName}
+                  onChange={(e) => setRouteWorkoutName(e.target.value)}
+                />
+              </div>
+              <div className="row" style={{ alignItems: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ flex: 1 }}
+                  disabled={routePreview.steps.length === 0}
+                  onClick={() => {
+                    onUpdateActiveMeta(
+                      routeWorkoutName.trim() || activeRoute.name,
+                      'route',
+                    );
+                    setSteps(routePreview.steps);
+                    notify(`Percorso caricato (${routePreview.steps.length} blocchi).`);
+                    onGoRun();
+                  }}
+                >
+                  <Play size={15} /> Carica e Vai in Corsa Live
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={routePreview.steps.length === 0}
+                  onClick={() => {
+                    onSaveWorkout(
+                      routeWorkoutName.trim() || activeRoute.name,
+                      'route',
+                      routePreview.steps,
+                      true,
+                    );
+                    notify('Percorso salvato nella Libreria!');
+                  }}
+                >
+                  <Save size={15} /> Salva
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SUBTAB 3: IMPORTAZIONE DA TESTO DETERMINISTICA */}
         {subTab === 'text' && (
           <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div className="row" style={{ gap: 6, justifyContent: 'space-between', alignItems: 'center' }}>

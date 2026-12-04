@@ -2288,7 +2288,7 @@ body:-webkit-full-screen {
 /* ===================================================================== */
 .studio-subtabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   padding: 5px;
   border-radius: 15px;
@@ -2365,7 +2365,7 @@ body:-webkit-full-screen {
     grid-template-columns: 1fr;
   }
   .studio-subtabs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   }
 }
 
@@ -2556,4 +2556,90 @@ body:-webkit-full-screen {
 .log-modal-card .log-box {
   max-height: 58dvh;
   height: auto;
+}
+
+/* GPX Route Elevation Preview & Live Elevation Strip */
+.route-elevation-box {
+  background: rgba(6, 10, 18, 0.72);
+  border: 1px solid rgba(34, 211, 238, 0.28);
+  border-radius: 15px;
+  padding: 10px 10px 4px;
+}
+
+.route-elevation-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.live-elevation-wrap {
+  margin-bottom: 10px;
+  background: rgba(6, 10, 18, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 6px 10px 5px;
+}
+
+.live-elevation-svg {
+  width: 100%;
+  height: 58px;
+  display: block;
+}
+
+.live-elevation-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 0.8rem;
+  color: #cbd5e1;
+  flex-wrap: wrap;
+}
+
+.live-elevation-meta strong {
+  color: #f8fafc;
+}
+
+.route-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .route-mode-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.route-mode-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(10, 15, 25, 0.65);
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.route-mode-btn strong {
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  color: var(--text);
+}
+
+.route-mode-btn span {
+  font-size: 0.72rem;
+}
+
+.route-mode-btn.active {
+  background: rgba(34, 211, 238, 0.14);
+  border-color: rgba(34, 211, 238, 0.6);
+  color: #a5f3fc;
 }

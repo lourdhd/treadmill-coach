@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Heart } from 'lucide-react';
 import type { LiveTelemetryPoint, WorkoutStep } from '../types/workout';
+import type { ParsedGpxRoute } from '../utils/gpxRouteParser';
+import { interpolateElevation } from '../utils/gpxRouteParser';
 import { clamp, formatDuration } from '../services/hrController';
 
 export type VisualAuraState = 'in-zone' | 'low' | 'high' | 'pace';
@@ -817,6 +819,345 @@ export function LiveTelemetryChart({
           ))}
         </svg>
       )}
+    </div>
+  );
+}
+
+interface RouteElevationPreviewProps {
+  route: ParsedGpxRoute;
+  startKm: number;
+  endKm: number;
+}
+
+export function RouteElevationPreview({
+  route,
+  startKm,
+  endKm,
+}: RouteElevationPreviewProps) {
+  const geom = useMemo(() => {
+    const W = 560;
+    const H = 150;
+    const padL = 36;
+    const padR = 14;
+    const padT = 14;
+    const padB = 24;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const pts = route.profile;
+    const totalKm = Math.max(0.2, route.totalDistanceKm);
+
+    const minEle = Math.floor(Math.min(...pts.map((p) => p.eleM)) - 4);
+    const maxEle = Math.ceil(Math.max(...pts.map((p) => p.eleM)) + 6);
+    const eleSpan = Math.max(10, maxEle - minEle);
+
+    const xOf = (km: number) => padL + (clamp(km, 0, totalKm) / totalKm) * plotW;
+    const yOf = (ele: number) => padT + (1 - (ele - minEle) / eleSpan) * plotH;
+
+    const fullLine = pts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(p.distKm).toFixed(1)},${yOf(p.eleM).toFixed(1)}`)
+      .join(' ');
+    const fullArea = `${fullLine} L${xOf(pts[pts.length - 1].distKm).toFixed(1)},${(H - padB).toFixed(1)} L${xOf(pts[0].distKm).toFixed(1)},${(H - padB).toFixed(1)} Z`;
+
+    const sKm = clamp(startKm, 0, totalKm);
+    const eKm = clamp(endKm, sKm, totalKm);
+    const slicePts = [
+      { distKm: sKm, eleM: interpolateElevation(pts, sKm) },
+      ...pts.filter((p) => p.distKm > sKm && p.distKm < eKm),
+      { distKm: eKm, eleM: interpolateElevation(pts, eKm) },
+    ];
+
+    const sliceLine = slicePts
+      .map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(p.distKm).toFixed(1)},${yOf(p.eleM).toFixed(1)}`)
+      .join(' ');
+    const sliceArea =
+      slicePts.length >= 2
+        ? `${sliceLine} L${xOf(eKm).toFixed(1)},${(H - padB).toFixed(1)} L${xOf(sKm).toFixed(1)},${(H - padB).toFixed(1)} Z`
+        : '';
+
+    const segments = slicePts.slice(1).map((curr, idx) => {
+      const prev = slicePts[idx];
+      const ddM = (curr.distKm - prev.distKm) * 1000;
+      const grade = ddM > 5 ? ((curr.eleM - prev.eleM) / ddM) * 100 : 0;
+      const color =
+        grade >= 3.5 ? '#ff4d2e' : grade >= 1.5 ? '#fbbf24' : '#22d3ee';
+      return {
+        x1: xOf(prev.distKm),
+        y1: yOf(prev.eleM),
+        x2: xOf(curr.distKm),
+        y2: yOf(curr.eleM),
+        color,
+      };
+    });
+
+    const kmTicks = [0, Math.round((totalKm / 4) * 10) / 10, Math.round((totalKm / 2) * 10) / 10, Math.round(((totalKm * 3) / 4) * 10) / 10, Math.round(totalKm * 10) / 10];
+    const eleTicks = [minEle, Math.round((minEle + maxEle) / 2), maxEle];
+
+    return {
+      W,
+      H,
+      padL,
+      padR,
+      padT,
+      padB,
+      fullLine,
+      fullArea,
+      sliceArea,
+      segments,
+      xStart: xOf(sKm),
+      xEnd: xOf(eKm),
+      kmTicks,
+      eleTicks,
+      xOf,
+      yOf,
+    };
+  }, [endKm, route, startKm]);
+
+  return (
+    <div className="route-elevation-box">
+      <svg
+        viewBox={`0 0 ${geom.W} ${geom.H}`}
+        className="route-elevation-svg"
+        role="img"
+        aria-label={`Altimetria ${route.name}`}
+      >
+        <defs>
+          <linearGradient id="routeFullFill" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="rgba(148, 163, 184, 0.22)" />
+            <stop offset="100%" stopColor="rgba(148, 163, 184, 0.02)" />
+          </linearGradient>
+          <linearGradient id="routeSliceFill" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="rgba(34, 211, 238, 0.36)" />
+            <stop offset="100%" stopColor="rgba(34, 211, 238, 0.04)" />
+          </linearGradient>
+        </defs>
+
+        {geom.eleTicks.map((ele) => {
+          const y = geom.yOf(ele);
+          return (
+            <g key={`ele-${ele}`}>
+              <line
+                x1={geom.padL}
+                y1={y}
+                x2={geom.W - geom.padR}
+                y2={y}
+                stroke="rgba(255,255,255,0.07)"
+                strokeDasharray="3,3"
+              />
+              <text
+                x={geom.padL - 5}
+                y={y + 3}
+                textAnchor="end"
+                fill="#94a3b8"
+                fontSize="9"
+                fontFamily="JetBrains Mono, monospace"
+              >
+                {ele}m
+              </text>
+            </g>
+          );
+        })}
+
+        <path d={geom.fullArea} fill="url(#routeFullFill)" />
+        <path d={geom.fullLine} fill="none" stroke="rgba(148, 163, 184, 0.45)" strokeWidth="1.4" />
+
+        {geom.sliceArea && <path d={geom.sliceArea} fill="url(#routeSliceFill)" />}
+        {geom.segments.map((seg, idx) => (
+          <line
+            key={`seg-${idx}`}
+            x1={seg.x1}
+            y1={seg.y1}
+            x2={seg.x2}
+            y2={seg.y2}
+            stroke={seg.color}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+        ))}
+
+        <line
+          x1={geom.xStart}
+          y1={geom.padT}
+          x2={geom.xStart}
+          y2={geom.H - geom.padB}
+          stroke="#c8ff00"
+          strokeDasharray="3,3"
+          strokeWidth="1.2"
+        />
+        <line
+          x1={geom.xEnd}
+          y1={geom.padT}
+          x2={geom.xEnd}
+          y2={geom.H - geom.padB}
+          stroke="#c8ff00"
+          strokeDasharray="3,3"
+          strokeWidth="1.2"
+        />
+
+        {geom.kmTicks.map((km, idx) => (
+          <text
+            key={`km-${idx}`}
+            x={geom.xOf(km)}
+            y={geom.H - 6}
+            textAnchor="middle"
+            fill="#94a3b8"
+            fontSize="9"
+            fontFamily="JetBrains Mono, monospace"
+          >
+            {km.toFixed(1)}km
+          </text>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+interface LiveElevationStripProps {
+  steps: WorkoutStep[];
+  currentStepIdx: number;
+  currentStepProgressPct: number;
+  nextStepLabel?: string;
+}
+
+export function LiveElevationStrip({
+  steps,
+  currentStepIdx,
+  currentStepProgressPct,
+  nextStepLabel,
+}: LiveElevationStripProps) {
+  const geom = useMemo(() => {
+    const W = 680;
+    const H = 62;
+    const padX = 6;
+    const padT = 8;
+    const padB = 6;
+    const plotW = W - padX * 2;
+    const plotH = H - padT - padB;
+
+    const nodes: Array<{ distKm: number; eleM: number }> = [];
+    let cumKm = 0;
+    let runnerKm = 0;
+
+    steps.forEach((s, idx) => {
+      const lenKm = s.durationType === 'distance' ? Math.max(0.05, s.durationValue) : 0.25;
+      const eStart = s.elevationStartM ?? 20;
+      const eEnd = s.elevationEndM ?? eStart;
+      if (idx === 0) {
+        nodes.push({ distKm: 0, eleM: eStart });
+      }
+      if (idx < currentStepIdx) {
+        runnerKm += lenKm;
+      } else if (idx === currentStepIdx) {
+        runnerKm += lenKm * (clamp(currentStepProgressPct, 0, 100) / 100);
+      }
+      cumKm += lenKm;
+      nodes.push({ distKm: cumKm, eleM: eEnd });
+    });
+
+    const totalKm = Math.max(0.2, cumKm);
+    const minEle = Math.min(...nodes.map((n) => n.eleM)) - 3;
+    const maxEle = Math.max(...nodes.map((n) => n.eleM)) + 4;
+    const eleSpan = Math.max(8, maxEle - minEle);
+
+    const xOf = (km: number) => padX + (clamp(km, 0, totalKm) / totalKm) * plotW;
+    const yOf = (ele: number) => padT + (1 - (ele - minEle) / eleSpan) * plotH;
+
+    const runnerEle = interpolateElevation(nodes, runnerKm);
+    const rx = xOf(runnerKm);
+    const ry = yOf(runnerEle);
+
+    const fullPath = nodes
+      .map((n, i) => `${i === 0 ? 'M' : 'L'}${xOf(n.distKm).toFixed(1)},${yOf(n.eleM).toFixed(1)}`)
+      .join(' ');
+    const fullArea = `${fullPath} L${xOf(totalKm).toFixed(1)},${(H - padB).toFixed(1)} L${xOf(0).toFixed(1)},${(H - padB).toFixed(1)} Z`;
+
+    const doneNodes = [
+      ...nodes.filter((n) => n.distKm < runnerKm),
+      { distKm: runnerKm, eleM: runnerEle },
+    ];
+    const donePath = doneNodes
+      .map((n, i) => `${i === 0 ? 'M' : 'L'}${xOf(n.distKm).toFixed(1)},${yOf(n.eleM).toFixed(1)}`)
+      .join(' ');
+    const doneArea =
+      doneNodes.length >= 2
+        ? `${donePath} L${rx.toFixed(1)},${(H - padB).toFixed(1)} L${xOf(0).toFixed(1)},${(H - padB).toFixed(1)} Z`
+        : '';
+
+    const currStep = steps[currentStepIdx];
+    const currGrade = currStep?.rawGradePct ?? currStep?.inclinePct ?? 0;
+
+    return {
+      W,
+      H,
+      fullPath,
+      fullArea,
+      donePath,
+      doneArea,
+      rx,
+      ry,
+      runnerEle: Math.round(runnerEle),
+      currGrade,
+      runnerKm,
+      totalKm,
+    };
+  }, [currentStepIdx, currentStepProgressPct, steps]);
+
+  if (steps.length === 0) return null;
+
+  return (
+    <div className="live-elevation-wrap">
+      <svg
+        viewBox={`0 0 ${geom.W} ${geom.H}`}
+        className="live-elevation-svg"
+        role="img"
+        aria-label="Altimetria percorso in tempo reale"
+      >
+        <defs>
+          <linearGradient id="liveEleAheadFill" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="rgba(148, 163, 184, 0.22)" />
+            <stop offset="100%" stopColor="rgba(148, 163, 184, 0.02)" />
+          </linearGradient>
+          <linearGradient id="liveEleDoneFill" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="rgba(200, 255, 0, 0.4)" />
+            <stop offset="100%" stopColor="rgba(0, 229, 255, 0.06)" />
+          </linearGradient>
+        </defs>
+
+        <path d={geom.fullArea} fill="url(#liveEleAheadFill)" />
+        <path d={geom.fullPath} fill="none" stroke="rgba(148, 163, 184, 0.45)" strokeWidth="1.6" />
+
+        {geom.doneArea && <path d={geom.doneArea} fill="url(#liveEleDoneFill)" />}
+        {geom.donePath && (
+          <path
+            d={geom.donePath}
+            fill="none"
+            stroke="#c8ff00"
+            strokeWidth="2.4"
+            strokeLinejoin="round"
+          />
+        )}
+
+        <circle
+          cx={geom.rx}
+          cy={geom.ry}
+          r="4.5"
+          fill="#ffffff"
+          stroke="#c8ff00"
+          strokeWidth="2.5"
+        />
+      </svg>
+      <div className="live-elevation-meta">
+        <span>
+          Quota ~<strong>{geom.runnerEle}m</strong> · Pend.{' '}
+          <strong>
+            {geom.currGrade >= 0 ? `+${geom.currGrade.toFixed(1)}` : geom.currGrade.toFixed(1)}%
+          </strong>
+        </span>
+        {nextStepLabel && (
+          <span>
+            Prossimo: <strong>{nextStepLabel}</strong>
+          </span>
+        )}
+      </div>
     </div>
   );
 }

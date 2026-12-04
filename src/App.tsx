@@ -92,6 +92,7 @@ import { SimulationView } from './components/SimulationView';
 import {
   AmbientHaloCanvas,
   InclineRampGraphic,
+  LiveElevationStrip,
   LiveHrGauge,
   LiveTelemetryChart,
   WorkoutTimelineStrip,
@@ -578,8 +579,18 @@ export function App() {
     async (step: WorkoutStep, elapsedWorkoutSec: number) => {
       stableZoneTicksRef.current = 0;
       const stepBaseIncline = roundToHalf(
-        clamp(step.inclinePct ?? safety.baseInclinePct, safety.baseInclinePct, safety.maxInclinePct),
+        step.inclinePct !== undefined
+          ? clamp(step.inclinePct, 0, safety.maxInclinePct)
+          : clamp(safety.baseInclinePct, 0, safety.maxInclinePct),
       );
+
+      if (step.inclineOnly) {
+        await sendInclineCommand(stepBaseIncline);
+        setHrStatusMsg(
+          `Percorso GPX · Pendenza auto ${stepBaseIncline.toFixed(1)}% (velocità libera)`,
+        );
+        return;
+      }
 
       if (step.targetType === 'pace') {
         const targetKmh = computeTargetSpeedForPaceStep(step, safety.paceStrategy, safety);
@@ -1173,6 +1184,11 @@ export function App() {
     setActiveWorkoutCategory(category);
   }, []);
 
+  const isElevationRoute = useMemo(
+    () => steps.some((s) => s.elevationStartM !== undefined && s.elevationEndM !== undefined),
+    [steps],
+  );
+
   const totalDistanceKm = useMemo(
     () =>
       steps
@@ -1739,19 +1755,30 @@ export function App() {
                         currentStep.targetType === 'pace' ? 'badge-pace' : 'badge-hr'
                       }`}
                     >
-                      {currentStep.targetType === 'pace'
-                        ? `Ritmo ${formatPace(currentStep.targetMin)}–${formatPace(currentStep.targetMax)}`
-                        : `${currentStep.zoneName || 'Zona FC'} · ${currentStep.targetMin}–${currentStep.targetMax}`}
+                      {currentStep.inclineOnly
+                        ? `Solo Pendenza · ${(currentStep.inclinePct ?? 0).toFixed(1)}%`
+                        : currentStep.targetType === 'pace'
+                          ? `Ritmo ${formatPace(currentStep.targetMin)}–${formatPace(currentStep.targetMax)}`
+                          : `${currentStep.zoneName || 'Zona FC'} · ${currentStep.targetMin}–${currentStep.targetMax}`}
                     </span>
                   </div>
                 </div>
 
-                <WorkoutTimelineStrip
-                  steps={steps}
-                  currentStepIdx={currentStepIdx}
-                  currentStepProgressPct={stepProgress.pct}
-                  nextStepLabel={nextStep?.label}
-                />
+                {isElevationRoute ? (
+                  <LiveElevationStrip
+                    steps={steps}
+                    currentStepIdx={currentStepIdx}
+                    currentStepProgressPct={stepProgress.pct}
+                    nextStepLabel={nextStep?.label}
+                  />
+                ) : (
+                  <WorkoutTimelineStrip
+                    steps={steps}
+                    currentStepIdx={currentStepIdx}
+                    currentStepProgressPct={stepProgress.pct}
+                    nextStepLabel={nextStep?.label}
+                  />
+                )}
 
                 {/* Split Center Stage: BPM Gauge LEFT + Overlaid Red HR / Blue Speed Chart RIGHT */}
                 <div className="cockpit-hero-stage">

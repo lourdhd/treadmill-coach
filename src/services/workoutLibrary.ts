@@ -3,8 +3,13 @@ import {
   LORENZO_400M_INTERVALS_WORKOUT,
   SAMPLE_WORKOUT_FROM_SCREENSHOT,
 } from './visionParser';
+import {
+  ROMA_OSTIA_2024_ROUTE,
+  buildRouteWorkoutSteps,
+} from '../utils/gpxRouteParser';
 
 const STORAGE_KEY = 'tc_saved_workouts_v1';
+const SEEDED_ROMA_OSTIA_KEY = 'tc_seeded_roma_ostia_v1';
 
 export const WORKOUT_CATEGORIES: Array<{
   id: WorkoutCategory;
@@ -16,14 +21,39 @@ export const WORKOUT_CATEGORIES: Array<{
   { id: 'progression', label: 'Progressivo', color: '#38bdf8' },
   { id: 'tempo', label: 'Tempo / Soglia', color: '#fbbf24' },
   { id: 'hills', label: 'Collinare', color: '#a78bfa' },
+  { id: 'route', label: 'Percorso / Gara', color: '#22d3ee' },
   { id: 'custom', label: 'Personalizzato', color: '#94a3b8' },
 ];
 
 export function getCategoryMeta(cat: WorkoutCategory) {
-  return WORKOUT_CATEGORIES.find((c) => c.id === cat) || WORKOUT_CATEGORIES[5];
+  return WORKOUT_CATEGORIES.find((c) => c.id === cat) || WORKOUT_CATEGORIES[6];
 }
 
+const ROMA_OSTIA_PRESET_BUILT = buildRouteWorkoutSteps(ROMA_OSTIA_2024_ROUTE, {
+  startKm: 0,
+  endKm: ROMA_OSTIA_2024_ROUTE.totalDistanceKm,
+  segmentLengthKm: 0.5,
+  guideMode: 'gap_pace',
+  basePaceSecPerKm: 315,
+  hrMinBpm: 143,
+  hrMaxBpm: 153,
+  hrZoneName: 'Zona 2',
+  downhillMode: 'offset1',
+  maxInclinePct: 10,
+});
+
+export const ROMA_OSTIA_SAVED_WORKOUT: SavedWorkout = {
+  id: 'preset-roma-ostia-2024',
+  name: 'Roma-Ostia 2024 (21.17 km)',
+  category: 'route',
+  notes: `Altimetria reale GPX · D+ ${ROMA_OSTIA_2024_ROUTE.elevationGainM}m / D- ${ROMA_OSTIA_2024_ROUTE.elevationLossM}m · Ritmo GAP 5:15/km`,
+  updatedAt: '2026-12-04T17:00:00.000Z',
+  steps: ROMA_OSTIA_PRESET_BUILT.steps,
+  routeProfile: ROMA_OSTIA_2024_ROUTE.profile,
+};
+
 export const DEFAULT_SAVED_WORKOUTS: SavedWorkout[] = [
+  ROMA_OSTIA_SAVED_WORKOUT,
   {
     id: 'preset-lorenzo-400m',
     name: "Lorenzo's Ripetute da 400m",
@@ -165,7 +195,15 @@ export function loadLocalWorkouts(): SavedWorkout[] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_SAVED_WORKOUTS;
     const parsed = JSON.parse(raw) as SavedWorkout[];
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_SAVED_WORKOUTS;
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_SAVED_WORKOUTS;
+    const hasRomaOstia = parsed.some((w) => w.id === ROMA_OSTIA_SAVED_WORKOUT.id);
+    if (!hasRomaOstia && !localStorage.getItem(SEEDED_ROMA_OSTIA_KEY)) {
+      const updated = [ROMA_OSTIA_SAVED_WORKOUT, ...parsed];
+      localStorage.setItem(SEEDED_ROMA_OSTIA_KEY, '1');
+      saveLocalWorkouts(updated);
+      return updated;
+    }
+    return parsed;
   } catch {
     return DEFAULT_SAVED_WORKOUTS;
   }

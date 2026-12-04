@@ -14,7 +14,15 @@ export type WorkoutCategory =
   | 'progression'
   | 'tempo'
   | 'hills'
+  | 'route'
   | 'custom';
+
+export interface RouteElevationPoint {
+  distKm: number;
+  eleM: number;
+}
+
+export type RouteGuideMode = 'pace' | 'gap_pace' | 'hr_zone' | 'incline_only';
 
 export interface SavedWorkout {
   id: string;
@@ -23,6 +31,7 @@ export interface SavedWorkout {
   notes?: string;
   updatedAt: string;
   steps: WorkoutStep[];
+  routeProfile?: RouteElevationPoint[];
 }
 
 export type ZoneStartSpeeds = Record<ZoneKey, number>;
@@ -41,6 +50,10 @@ export interface WorkoutStep {
   targetMax: number;
   zoneName?: string;
   inclinePct?: number;
+  inclineOnly?: boolean;
+  elevationStartM?: number;
+  elevationEndM?: number;
+  rawGradePct?: number;
 }
 
 export interface SafetySettings {
