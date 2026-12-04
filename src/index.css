@@ -202,6 +202,22 @@ body:-webkit-full-screen {
   gap: 12px;
 }
 
+.app-shell.run-view .main-content {
+  padding-top: 10px;
+  gap: 10px;
+}
+
+.app-shell.run-view .paused-hero-banner {
+  top: 8px;
+}
+
+.run-strip-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .card {
   position: relative;
   background: linear-gradient(180deg, rgba(16, 22, 35, 0.72) 0%, rgba(10, 14, 23, 0.8) 100%);
@@ -272,14 +288,20 @@ body:-webkit-full-screen {
   gap: 4px;
 }
 
+.env-pill-readable {
+  padding: 5px 11px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
 .env-pill-lg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
+  padding: 6px 12px;
   border-radius: 999px;
   font-family: var(--font-mono);
-  font-size: 0.77rem;
+  font-size: 0.86rem;
   font-weight: 700;
   background: rgba(255, 159, 28, 0.14);
   border: 1px solid rgba(255, 159, 28, 0.42);
@@ -963,16 +985,16 @@ body:-webkit-full-screen {
 
 .cockpit-stat-label {
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--muted);
+  color: #cbd5e1;
   text-transform: uppercase;
 }
 
 .cockpit-stat-value {
   font-family: var(--font-display);
-  font-size: 1.32rem;
+  font-size: 1.44rem;
   font-weight: 700;
   line-height: 1.1;
   color: #f8fafc;
@@ -1117,8 +1139,8 @@ body:-webkit-full-screen {
   align-items: center;
   justify-content: space-between;
   margin-top: 7px;
-  font-size: 0.74rem;
-  color: var(--muted);
+  font-size: 0.84rem;
+  color: #cbd5e1;
 }
 
 .timeline-next-row strong {
@@ -1236,7 +1258,7 @@ body:-webkit-full-screen {
 }
 
 .gauge-sub-line {
-  font-size: 0.78rem;
+  font-size: 0.84rem;
   color: #cbd5e1;
   margin-top: 0;
   text-align: center;
@@ -1315,8 +1337,9 @@ body:-webkit-full-screen {
   gap: 10px;
   flex-wrap: wrap;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--muted);
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #cbd5e1;
 }
 
 .tile-head {
@@ -1380,9 +1403,10 @@ body:-webkit-full-screen {
   background: rgba(8, 11, 17, 0.72);
   color: var(--text);
   border-radius: 10px;
+  min-height: 46px;
   padding: 8px 6px;
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.94rem;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.14s, border-color 0.14s, transform 0.08s;
@@ -2134,6 +2158,19 @@ body:-webkit-full-screen {
     width: 18px;
     height: 18px;
   }
+
+  .ha-runner-dock {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+
+  .ha-runner-btn {
+    flex-direction: column;
+    gap: 4px;
+    min-height: 58px;
+    padding: 8px 6px;
+    font-size: 0.78rem;
+  }
 }
 
 @media (max-width: 440px) {
@@ -2362,4 +2399,72 @@ body:-webkit-full-screen {
   border: 1px solid rgba(56, 189, 248, 0.4);
   border-radius: 15px;
   padding: 12px;
+}
+
+/* Big Runner HA Controls Dock & On-Demand Log Modal */
+.ha-runner-dock {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.ha-runner-btn {
+  min-height: 56px;
+  padding: 12px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(16, 24, 38, 0.82);
+  color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 8px 20px rgba(0, 0, 0, 0.32);
+  transition: background 0.16s, border-color 0.16s, transform 0.08s;
+}
+
+.ha-runner-btn:hover {
+  background: rgba(28, 40, 62, 0.92);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.ha-runner-btn:active {
+  transform: scale(0.97);
+}
+
+.ha-runner-btn.is-climate-on {
+  background: rgba(16, 225, 125, 0.2);
+  border-color: rgba(16, 225, 125, 0.65);
+  color: #a7f3d0;
+  box-shadow: 0 0 24px rgba(16, 225, 125, 0.25);
+}
+
+.log-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(3, 6, 12, 0.76);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.log-modal-card {
+  width: 100%;
+  max-width: 760px;
+  max-height: 82dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.log-modal-card .log-box {
+  max-height: 58dvh;
+  height: auto;
 }

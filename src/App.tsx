@@ -26,9 +26,11 @@ import {
   Snowflake,
   Sparkles,
   Square,
+  Terminal,
   Thermometer,
   TrendingUp,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -248,6 +250,7 @@ export function App() {
   });
 
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [showLogsModal, setShowLogsModal] = useState(false);
   const [simTimeScale, setSimTimeScale] = useState<number>(1);
   const [liveSamples, setLiveSamples] = useState<LiveTelemetryPoint[]>([]);
   const [workoutHistory, setWorkoutHistory] = useState<WorkoutSessionRecord[]>(() =>
@@ -1311,6 +1314,15 @@ export function App() {
     };
   }, [isWorkoutPaused, telemetry.speedKmh, safety.voiceFeedback, ttsSettings, addLog]);
 
+  useEffect(() => {
+    if (!showLogsModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowLogsModal(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showLogsModal]);
+
   return (
     <>
       <AmbientHaloCanvas
@@ -1318,77 +1330,71 @@ export function App() {
         heartRateBpm={telemetry.heartRateBpm}
         active={tab === 'run' && telemetry.connected}
       />
-      <div className={`app-shell aura-${ambientVisualState}`}>
-        <header className="topbar">
-          <div className="brand">
-            <div className="brand-emblem" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-                <path
-                  d="M3 13h3.2l2.3-6.5L12.1 18l2.6-7.2 1.8 2.2H21"
-                  stroke="currentColor"
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <div className="brand-text">
-              <h1>
-                Treadmill Coach
-                <span
-                  className={`status-chip ${
-                    isWorkoutPaused ? 'paused' : telemetry.connected ? 'live' : ''
-                  }`}
-                >
-                  {isWorkoutPaused
-                    ? '⏸ PAUSA'
-                    : telemetry.connected
-                      ? telemetry.source === 'simulator'
-                        ? 'SIM'
-                        : 'LIVE'
-                      : 'STANDBY'}
-                </span>
-              </h1>
-              <div className="brand-sub">
-                <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
-                <span>
-                  {telemetry.connected
-                    ? `${telemetry.deviceName} · ${
-                        isWorkoutPaused
-                          ? 'PAUSA'
-                          : workoutActive
-                            ? 'IN CORSA'
-                            : telemetry.status.toUpperCase()
-                      }`
-                    : 'Adidas T24c · Pronto'}
-                </span>
+      <div className={`app-shell aura-${ambientVisualState}${tab === 'run' ? ' run-view' : ''}`}>
+        {tab !== 'run' && (
+          <header className="topbar">
+            <div className="brand">
+              <div className="brand-emblem" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M3 13h3.2l2.3-6.5L12.1 18l2.6-7.2 1.8 2.2H21"
+                    stroke="currentColor"
+                    strokeWidth="2.3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+              <div className="brand-text">
+                <h1>
+                  Treadmill Coach
+                  <span
+                    className={`status-chip ${
+                      isWorkoutPaused ? 'paused' : telemetry.connected ? 'live' : ''
+                    }`}
+                  >
+                    {isWorkoutPaused
+                      ? '⏸ PAUSA'
+                      : telemetry.connected
+                        ? telemetry.source === 'simulator'
+                          ? 'SIM'
+                          : 'LIVE'
+                        : 'STANDBY'}
+                  </span>
+                </h1>
+                <div className="brand-sub">
+                  <span className={`brand-dot ${telemetry.connected ? 'online' : ''}`} />
+                  <span>
+                    {telemetry.connected
+                      ? `${telemetry.deviceName} · ${
+                          isWorkoutPaused
+                            ? 'PAUSA'
+                            : workoutActive
+                              ? 'IN CORSA'
+                              : telemetry.status.toUpperCase()
+                        }`
+                      : 'Adidas T24c · Pronto'}
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
-            {haStatus?.reachable && haSettings.enabled && haLive?.tempC !== undefined && (
-              <span className="env-pill-lg" title="Temperatura e umidità camera (Home Assistant)">
-                <Thermometer size={13} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C
-                {haLive.humidityPct !== undefined ? ` · ${Math.round(haLive.humidityPct)}%` : ''}
-              </span>
-            )}
-            <button
-              type="button"
-              className={`btn btn-sm fs-toggle-btn ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => void toggleFullscreen()}
-              title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
-              aria-label="Attiva o disattiva schermo intero"
-            >
-              {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-              <span className="fs-btn-label">{isFullscreen ? 'Esci' : 'Fullscreen'}</span>
-            </button>
-            {tab !== 'run' && (
+            <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'nowrap' }}>
+              <button
+                type="button"
+                className={`btn btn-sm fs-toggle-btn ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => void toggleFullscreen()}
+                title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
+                aria-label="Attiva o disattiva schermo intero"
+              >
+                {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                <span className="fs-btn-label">{isFullscreen ? 'Esci' : 'Fullscreen'}</span>
+              </button>
               <button className="btn btn-primary btn-sm" onClick={() => setTab('run')}>
                 <Play size={13} /> Corsa
               </button>
-            )}
-          </div>
-        </header>
+            </div>
+          </header>
+        )}
 
       <main className="main-content">
         {/* TAB 1: WORKOUT STUDIO (LIBRARY, TEXT PARSER, BUILDER, SCREENSHOT AI) */}
@@ -1430,7 +1436,7 @@ export function App() {
         {/* TAB 2: LIVE RUNNER HUD */}
         {tab === 'run' && (
           <>
-            <div className="connection-strip">
+            <div className="connection-strip run-topbar-strip">
               <div className="connection-strip-left">
                 {telemetry.connected ? (
                   <BluetoothConnected size={16} color="#10e17d" />
@@ -1439,78 +1445,33 @@ export function App() {
                 )}
                 <span>
                   {telemetry.connected
-                    ? `${telemetry.deviceName} (${telemetry.source.toUpperCase()})`
+                    ? `${telemetry.deviceName} · ${telemetry.source === 'simulator' ? 'SIM' : 'LIVE'}`
                     : 'Connessione FTMS'}
                 </span>
+                {isWorkoutPaused && <span className="status-chip paused">⏸ PAUSA</span>}
               </div>
 
-              {haStatus?.reachable && haSettings.enabled && (
-                <div className="env-pills-row">
-                  {haLive?.tempC !== undefined && (
-                    <span className="env-pill" title="Temperatura stanza (Home Assistant)">
-                      <Thermometer size={11} color="#ff9f1c" /> {haLive.tempC.toFixed(1)}°C
-                    </span>
-                  )}
-                  {haLive?.humidityPct !== undefined && (
-                    <span className="env-pill" title="Umidità stanza">
-                      💧 {Math.round(haLive.humidityPct)}%
-                    </span>
-                  )}
-                  {haLive?.co2Ppm !== undefined && (
-                    <span
-                      className={`env-pill ${haLive.co2Ppm >= 1200 ? 'warn' : ''}`}
-                      title="Qualità aria CO₂"
-                    >
-                      CO₂ {Math.round(haLive.co2Ppm)}
-                    </span>
-                  )}
-                  {haSettings.mediaEntityId && (
-                    <span className="ha-mini-controls">
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        style={{ padding: '4px 7px' }}
-                        title="Play / Pausa speaker stanza"
-                        onClick={() =>
-                          void controlHaMedia(haSettings.mediaEntityId, 'play_pause')
-                        }
+              {haStatus?.reachable &&
+                haSettings.enabled &&
+                (haLive?.humidityPct !== undefined || haLive?.co2Ppm !== undefined) && (
+                  <div className="env-pills-row">
+                    {haLive?.humidityPct !== undefined && (
+                      <span className="env-pill env-pill-readable" title="Umidità stanza">
+                        💧 {Math.round(haLive.humidityPct)}%
+                      </span>
+                    )}
+                    {haLive?.co2Ppm !== undefined && (
+                      <span
+                        className={`env-pill env-pill-readable ${haLive.co2Ppm >= 1200 ? 'warn' : ''}`}
+                        title="Qualità aria CO₂"
                       >
-                        <Music size={12} />
-                      </button>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        style={{ padding: '4px 7px' }}
-                        title="Brano successivo"
-                        onClick={() => void controlHaMedia(haSettings.mediaEntityId, 'next')}
-                      >
-                        <SkipForward size={12} />
-                      </button>
-                    </span>
-                  )}
-                  {haSettings.climateEntityId && (
-                    <button
-                      className={`btn btn-sm ${
-                        haLive?.climateState && haLive.climateState !== 'off'
-                          ? 'btn-success'
-                          : 'btn-secondary'
-                      }`}
-                      style={{ padding: '4px 8px' }}
-                      title="Clima / Ventilazione stanza"
-                      onClick={() => {
-                        const isOn = Boolean(haLive?.climateState && haLive.climateState !== 'off');
-                        void controlHaClimate(
-                          haSettings.climateEntityId,
-                          isOn ? 'off' : 'on',
-                          'fan_only',
-                        );
-                      }}
-                    >
-                      <Snowflake size={12} />
-                    </button>
-                  )}
-                </div>
-              )}
+                        CO₂ {Math.round(haLive.co2Ppm)}
+                      </span>
+                    )}
+                  </div>
+                )}
 
-              <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+              <div className="run-strip-actions">
                 {!telemetry.connected ? (
                   <>
                     <button
@@ -1577,6 +1538,24 @@ export function App() {
                     </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowLogsModal(true)}
+                  title="Apri Log Bluetooth & Motore"
+                >
+                  <Terminal size={14} /> Log{logs.length > 0 ? ` (${logs.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm fs-toggle-btn ${isFullscreen ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => void toggleFullscreen()}
+                  title={isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
+                  aria-label="Attiva o disattiva schermo intero"
+                >
+                  {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                  <span className="fs-btn-label">{isFullscreen ? 'Esci' : 'Fullscreen'}</span>
+                </button>
               </div>
             </div>
 
@@ -1710,11 +1689,8 @@ export function App() {
                   <LiveHrGauge
                     step={currentStep}
                     heartRateBpm={telemetry.heartRateBpm}
-                    speedKmh={telemetry.speedKmh}
                     hrTrendBpmPer10s={hrTrendBpmPer10s}
                     hrZoneBadgeClass={hrZoneBadgeClass}
-                    stepProgressPct={stepProgress.pct}
-                    remainingLabel={stepProgress.remainingLabel}
                     workoutActive={workoutActive}
                     isPaused={isWorkoutPaused}
                   />
@@ -1779,9 +1755,6 @@ export function App() {
                     <div className="pace-hero-meta">
                       <span>
                         Resta: <strong style={{ color: 'var(--text)' }}>{stepProgress.remainingLabel}</strong>
-                      </span>
-                      <span>
-                        Tot: <strong style={{ color: 'var(--text)' }}>{(telemetry.totalDistanceM / 1000).toFixed(2)} km</strong>
                       </span>
                     </div>
                   </div>
@@ -1889,61 +1862,53 @@ export function App() {
               </section>
             )}
 
-            {/* Live Logs */}
-            <section className="card">
-              <div className="card-header">
-                <h2 className="card-title">
-                  <span className="icon-chip cyan">
-                    <Zap size={15} />
-                  </span>
-                  Log Bluetooth &amp; Motore
-                  <span className="badge">{logs.length}</span>
-                </h2>
-                <div className="row" style={{ gap: 6 }}>
-                  <button
-                    className="btn btn-secondary btn-sm"
-                    disabled={logs.length === 0}
-                    onClick={() => {
-                      const text = logs
-                        .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`)
-                        .join('\n');
-                      navigator.clipboard
-                        ?.writeText(text)
-                        .then(() => addLog('Log copiati negli appunti.', 'info'))
-                        .catch(() => addLog('Impossibile copiare automaticamente i log.', 'warn'));
-                    }}
-                  >
-                    Copia log
-                  </button>
-                  <button className="btn btn-secondary btn-sm" onClick={() => setLogs([])}>
-                    Pulisci
-                  </button>
+            {haStatus?.reachable &&
+              haSettings.enabled &&
+              (haSettings.mediaEntityId || haSettings.climateEntityId) && (
+                <div className="ha-runner-dock" aria-label="Controlli rapidi stanza">
+                  {haSettings.mediaEntityId && (
+                    <>
+                      <button
+                        type="button"
+                        className="ha-runner-btn"
+                        onClick={() =>
+                          void controlHaMedia(haSettings.mediaEntityId, 'play_pause')
+                        }
+                      >
+                        <Music size={22} />
+                        <span>Play / Pausa</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ha-runner-btn"
+                        onClick={() => void controlHaMedia(haSettings.mediaEntityId, 'next')}
+                      >
+                        <SkipForward size={22} />
+                        <span>Brano Succ.</span>
+                      </button>
+                    </>
+                  )}
+                  {haSettings.climateEntityId && (() => {
+                    const climateOn = Boolean(haLive?.climateState && haLive.climateState !== 'off');
+                    return (
+                      <button
+                        type="button"
+                        className={`ha-runner-btn ${climateOn ? 'is-climate-on' : ''}`}
+                        onClick={() =>
+                          void controlHaClimate(
+                            haSettings.climateEntityId,
+                            climateOn ? 'off' : 'on',
+                            'fan_only',
+                          )
+                        }
+                      >
+                        <Snowflake size={22} />
+                        <span>Clima · {climateOn ? 'ON' : 'OFF'}</span>
+                      </button>
+                    );
+                  })()}
                 </div>
-              </div>
-              <div className="log-box">
-                {logs.length === 0 ? (
-                  <span style={{ color: 'var(--muted)' }}>Nessun evento registrato.</span>
-                ) : (
-                  logs.map((l) => (
-                    <div
-                      key={l.id}
-                      style={{
-                        color:
-                          l.level === 'error'
-                            ? '#fca5a5'
-                            : l.level === 'warn'
-                              ? '#fde047'
-                              : l.level === 'ble'
-                                ? '#93c5fd'
-                                : '#d1d5db',
-                      }}
-                    >
-                      [{l.timestamp}] {l.message}
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
+              )}
           </>
         )}
 
@@ -2914,6 +2879,83 @@ export function App() {
           </button>
         </div>
       </nav>
+      {showLogsModal && (
+        <div
+          className="log-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Log Bluetooth e Motore"
+          onClick={() => setShowLogsModal(false)}
+        >
+          <section className="card log-modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="card-header">
+              <h2 className="card-title">
+                <span className="icon-chip cyan">
+                  <Terminal size={15} />
+                </span>
+                Log Bluetooth &amp; Motore
+                <span className="badge">{logs.length}</span>
+              </h2>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={logs.length === 0}
+                  onClick={() => {
+                    const text = logs
+                      .map((l) => `[${l.timestamp}] [${l.level.toUpperCase()}] ${l.message}`)
+                      .join('\n');
+                    navigator.clipboard
+                      ?.writeText(text)
+                      .then(() => addLog('Log copiati negli appunti.', 'info'))
+                      .catch(() => addLog('Impossibile copiare automaticamente i log.', 'warn'));
+                  }}
+                >
+                  Copia log
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setLogs([])}
+                >
+                  Pulisci
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowLogsModal(false)}
+                  aria-label="Chiudi log"
+                >
+                  <X size={16} /> Chiudi
+                </button>
+              </div>
+            </div>
+            <div className="log-box">
+              {logs.length === 0 ? (
+                <span style={{ color: 'var(--muted)' }}>Nessun evento registrato.</span>
+              ) : (
+                logs.map((l) => (
+                  <div
+                    key={l.id}
+                    style={{
+                      color:
+                        l.level === 'error'
+                          ? '#fca5a5'
+                          : l.level === 'warn'
+                            ? '#fde047'
+                            : l.level === 'ble'
+                              ? '#93c5fd'
+                              : '#d1d5db',
+                    }}
+                  >
+                    [{l.timestamp}] {l.message}
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
     </>
   );

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Heart } from 'lucide-react';
 import type { LiveTelemetryPoint, WorkoutStep } from '../types/workout';
-import { clamp, formatDuration, formatPace } from '../services/hrController';
+import { clamp, formatDuration } from '../services/hrController';
 
 export type VisualAuraState = 'in-zone' | 'low' | 'high' | 'pace';
 
@@ -233,11 +233,8 @@ export function WorkoutProfileBar({ steps, totalDistanceKm }: WorkoutProfileBarP
 interface LiveHrGaugeProps {
   step: WorkoutStep;
   heartRateBpm: number;
-  speedKmh: number;
   hrTrendBpmPer10s: number;
   hrZoneBadgeClass: 'in-zone' | 'low' | 'high';
-  stepProgressPct: number;
-  remainingLabel: string;
   workoutActive: boolean;
   isPaused?: boolean;
 }
@@ -269,11 +266,8 @@ function describeArc(
 export function LiveHrGauge({
   step,
   heartRateBpm,
-  speedKmh,
   hrTrendBpmPer10s,
   hrZoneBadgeClass,
-  stepProgressPct,
-  remainingLabel,
   workoutActive,
   isPaused = false,
 }: LiveHrGaugeProps) {
@@ -296,11 +290,7 @@ export function LiveHrGauge({
   const zoneStartDeg = hrToDeg(zoneLow);
   const zoneEndDeg = hrToDeg(zoneHigh);
 
-  const valueDeg = isHrMode
-    ? heartRateBpm > 0
-      ? hrToDeg(heartRateBpm)
-      : startDeg
-    : startDeg + (clamp(stepProgressPct, 0, 100) / 100) * (endDeg - startDeg);
+  const valueDeg = heartRateBpm > 0 ? hrToDeg(heartRateBpm) : startDeg;
 
   const marker = polarToCartesian(cx, cy, r, valueDeg);
 
@@ -315,7 +305,7 @@ export function LiveHrGauge({
   const statusText = isPaused
     ? '⏸ IN PAUSA'
     : !isHrMode
-      ? `RITMO TARGET ${formatPace(step.targetMin)}`
+      ? 'CARDIO LIVE'
       : heartRateBpm <= 0
         ? 'ATTESA CARDIO'
         : hrZoneBadgeClass === 'in-zone'
@@ -324,12 +314,10 @@ export function LiveHrGauge({
             ? 'SOTTO ZONA'
             : 'SOPRA ZONA';
 
-  const livePaceSec = speedKmh > 0.5 ? 3600 / speedKmh : 0;
-
   return (
     <div className="hr-gauge-wrap">
       <div className={`gauge-zone-tag ${isPaused ? 'paused' : isHrMode ? hrZoneBadgeClass : 'pace'}`}>
-        {!isPaused && isHrMode && <Heart size={12} className={heartRateBpm > 0 ? 'heart-pulse' : ''} />}
+        {!isPaused && <Heart size={12} className={heartRateBpm > 0 ? 'heart-pulse' : ''} />}
         <span>{statusText}</span>
       </div>
 
@@ -375,7 +363,7 @@ export function LiveHrGauge({
           )}
 
           {/* Active Value Arc */}
-          {(isHrMode ? heartRateBpm > 0 : stepProgressPct > 0) && (
+          {heartRateBpm > 0 && (
             <path
               d={describeArc(cx, cy, r, startDeg, valueDeg)}
               fill="none"
@@ -387,7 +375,7 @@ export function LiveHrGauge({
           )}
 
           {/* Live Marker Dot */}
-          {(isHrMode ? heartRateBpm > 0 : stepProgressPct > 0) && (
+          {heartRateBpm > 0 && (
             <circle
               cx={marker.x}
               cy={marker.y}
@@ -401,38 +389,29 @@ export function LiveHrGauge({
 
           {/* Scale Endpoints */}
           <text x="34" y="164" fill="#64748b" fontSize="10" textAnchor="middle" fontFamily="JetBrains Mono, monospace">
-            {isHrMode ? `${hrMinScale}` : '0%'}
+            {hrMinScale}
           </text>
           <text x="206" y="164" fill="#64748b" fontSize="10" textAnchor="middle" fontFamily="JetBrains Mono, monospace">
-            {isHrMode ? `${hrMaxScale}` : '100%'}
+            {hrMaxScale}
           </text>
         </svg>
 
         <div className="hr-gauge-center">
-          {isHrMode ? (
-            <div className="gauge-big-val">
-              {heartRateBpm > 0 ? heartRateBpm : '--'}
-              <span className="gauge-unit">bpm</span>
-            </div>
-          ) : (
-            <div className="gauge-big-val">
-              {livePaceSec > 0 ? formatPace(livePaceSec) : "--'--\""}
-              <span className="gauge-unit">/km</span>
-            </div>
-          )}
+          <div className="gauge-big-val">
+            {heartRateBpm > 0 ? heartRateBpm : '--'}
+            <span className="gauge-unit">bpm</span>
+          </div>
         </div>
       </div>
 
       <div className="gauge-sub-line">
-        {isHrMode ? (
-          workoutActive && heartRateBpm > 0 ? (
-            `Trend ${hrTrendBpmPer10s >= 0 ? '↗ +' : '↘ '}${hrTrendBpmPer10s.toFixed(1)}/10s`
-          ) : (
-            `Target ${zoneLow}–${zoneHigh} bpm`
-          )
-        ) : (
-          <>FC {heartRateBpm > 0 ? `${heartRateBpm} bpm` : '--'} · Restano {remainingLabel}</>
-        )}
+        {workoutActive && heartRateBpm > 0
+          ? `Trend ${hrTrendBpmPer10s >= 0 ? '↗ +' : '↘ '}${hrTrendBpmPer10s.toFixed(1)}/10s`
+          : isHrMode
+            ? `Target ${zoneLow}–${zoneHigh} bpm`
+            : heartRateBpm > 0
+              ? 'Battiti in tempo reale'
+              : 'In attesa fascia cardio'}
       </div>
     </div>
   );
